@@ -3,6 +3,11 @@ DA40 Computer
 
 See https://da40.tedyin.com/ to try it out.
 
+DA40 performance is calculated directly from the original digitized SVG charts.
+Invalid inputs clear the affected calculation traces; restoring valid inputs
+redraws them. Aircraft Data speeds, including Vapp, use the entered departure
+loading. Optional landing fuel affects the separate Landing Distance results.
+
 The deployable app also includes ``da62.html``, a DA62 weight-and-balance,
 takeoff, landing, climb, and fuel-flow calculator based on DA 62 AFM
 11.01.05-E, Rev. 2 (28-Aug-2025). It supports the applicable mass, seating,

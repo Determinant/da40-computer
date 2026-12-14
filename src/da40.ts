@@ -29,13 +29,16 @@ type ChartDefinition = {
 };
 
 type StepCalculator = (output: number | null, input: number) => number | null;
-type ChartCalculator = (
-    alt: number,
-    oat: number,
-    mass?: number,
-    wind?: number,
-    obst?: number,
-) => number;
+type ChartCalculator = {
+    (
+        alt: number,
+        oat: number,
+        mass?: number,
+        wind?: number,
+        obst?: number,
+    ): number;
+    clear: () => void;
+};
 
 type FuelMixture = 'bestEconomy' | 'bestPower';
 
@@ -200,10 +203,17 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
     const tracePaths: SVGPathElement[] = [];
     let traceY: number | null = null;
     let traceRightX: number | null = null;
+    const clear = () => {
+        for (const tracePath of tracePaths) {
+            tracePath.setAttribute('d', '');
+        }
+        traceY = null;
+        traceRightX = null;
+    };
 
     if (!chartRoot || !svg || !canvas) {
         console.warn(`Chart unavailable: ${chart.doc}`);
-        return () => NaN;
+        return Object.assign(() => NaN, { clear });
     }
 
     const prepareStep = (step: ChartStep): StepCalculator | null => {
@@ -266,9 +276,27 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
             if (x === null) {
                 return passThrough();
             }
-            // The left edge of every correction panel is its identity
-            // condition. Preserve the incoming value exactly instead of
-            // introducing small SVG digitization offsets.
+            // A distance panel may use its lowest printed curve as an upper
+            // bound when the incoming distance is below the drawn family.
+            // Apply this before the reference-edge shortcut: otherwise the
+            // landing mass correction disappears at 1200 kg (AFM 5-19/5-21).
+            if (entry && step.conservativeClampBelow?.(input) &&
+                coord.containsX(geometryCurves[0], x) &&
+                output < coord.getY(coord.getPointAtX(geometryCurves[0], 0).y)) {
+                const clampExit = ChartTrace.renderClampToCurve({
+                    elements: traceElements,
+                    coord,
+                    curve: geometryCurves[0],
+                    x,
+                    canvasY: coord.getPointAtX(geometryCurves[0], x).y,
+                    entry,
+                });
+                updateTrace(clampExit);
+                return coord.getY(clampExit.y);
+            }
+            // With no boundary bound needed, the left edge is the panel's
+            // reference condition. Preserve the incoming value exactly rather
+            // than introducing small SVG digitization offsets.
             if (entry && ChartTrace.nearlyEqual(x, 0)) {
                 return renderHorizontal();
             }
@@ -304,19 +332,6 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
                 entry,
             });
             if (!traceExit.valid) {
-                if (entry && output < curveMarks[0] &&
-                    step.conservativeClampBelow?.(input)) {
-                    const clampExit = ChartTrace.renderClampToCurve({
-                        elements: traceElements,
-                        coord,
-                        curve: geometryCurves[0],
-                        x,
-                        canvasY: coord.getPointAtX(geometryCurves[0], x).y,
-                        entry,
-                    });
-                    updateTrace(clampExit);
-                    return coord.getY(clampExit.y);
-                }
                 return passThrough();
             }
             updateTrace(traceExit);
@@ -331,15 +346,11 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
 
     if (!inputPress || (chart.mass && !inputMass) || (chart.wind && !inputWind) ||
         (chart.obst && !inputObst)) {
-        return () => NaN;
+        return Object.assign(() => NaN, { clear });
     }
 
-    return (alt: number, oat: number, mass?: number, wind?: number, obst?: number) => {
-        for (const tracePath of tracePaths) {
-            tracePath.setAttribute('d', '');
-        }
-        traceY = null;
-        traceRightX = null;
+    const calculate = (alt: number, oat: number, mass?: number, wind?: number, obst?: number) => {
+        clear();
         if (!Number.isFinite(alt) || !Number.isFinite(oat)) {
             return NaN;
         }
@@ -359,11 +370,15 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
         if (inputObst) {
             out = inputObst(out, obst ?? NaN);
         }
-        if (out === null) {
-            return NaN;
+        const result = out === null ? NaN : chart.output(out);
+        if (!Number.isFinite(result)) {
+            // A later panel can reject the inputs after earlier panels have
+            // drawn. Unavailable performance must not leave a partial answer.
+            clear();
         }
-        return chart.output(out);
+        return result;
     };
+    return Object.assign(calculate, { clear });
 };
 
 const hasStringValue = (element: Element): element is Element & { value: string } =>
@@ -436,6 +451,15 @@ const maxRearwardCGLong = 100.4;
 const maxGrossWeight = 2535;
 const maxGrossWeightAlt = 2646;
 const maxZeroFuelWeight = 2535;
+// AFM 2.7, 2.8.2 and 6.4.2/6.4.8. MÄM 40-227 changes takeoff mass,
+// independently of the landing-gear modification and landing mass limit.
+const minFlightMass = 1720;
+const maxLandingMassOriginal = 2407;
+const maxLandingMassModified = 2535;
+const oilDensity = 1.86; // lb/US qt
+const oilArm = 39.4;
+const fullOilQuantity = 8; // US qt included in empty mass
+type BaggageConfiguration = 'standard' | 'standard-tube' | 'extended';
 const maxStandardBaggageWeight = 66;
 const maxBaggageTubeWeight = 11;
 const maxExtendedForwardBaggageWeight = 100;
@@ -476,7 +500,8 @@ const enginePerformanceTable: EnginePerformanceColumn[] = [
     },
     {
         power: 45, rpm: 2400, fuelFlow: { bestEconomy: 6.6, bestPower: 7.7 },
-        recommendedAltitude: [14000, 17000],
+        // AFM 5-6: the 14,000 ft cell is unshaded; grey starts at 15,000 ft.
+        recommendedAltitude: [15000, 17000],
         manifoldPressure: [
             19.0, 18.7, 18.4, 18.2, 17.9, 17.6, 17.4, 17.1, 16.9,
             16.6, 16.3, 16.1, 15.8, 15.5, 15.3, 15.0, 14.7, 14.5,
@@ -551,7 +576,11 @@ const enginePerformanceTable: EnginePerformanceColumn[] = [
 const enginePerformancePowers = [45, 55, 65, 75];
 
 const weightSteps = [1874, 2205, 2535, 2646];
-const vys = [54, 60, 66, 67];
+// AFM 5.3.6 (5-11), 2700 RPM: distance-chart climb-out stays at 60 KIAS
+// below 2205 lb. It is a separate schedule from the climb-rate chart's Vy.
+const takeoffDistanceClimbSpeeds = [60, 60, 66, 67];
+// AFM 4A.2 / 5.3.7 (4A-3 / 5-14), 2400 RPM: take-off climb performance.
+const takeoffClimbSpeeds = [54, 60, 66, 67];
 const vclimbs = [60, 68, 73, 76];
 // KCAS read conservatively to the next whole knot from AFM 5.3.1 at the
 // climb KIAS published in AFM 4A.2.
@@ -688,8 +717,10 @@ const landingChart: ChartDefinition = {
             }
             return (maxMass - mass) / (maxMass - minMass);
         },
-        // Ignoring a favorable reduction from the 2646 lb reference mass
-        // leaves a conservative (longer) landing distance.
+        // AFM 5-21: below the drawn mass family, use its lowest curve as
+        // a conservative distance bound, including at the 1200 kg edge.
+        // This preserves the high-mass increase instead of a flat bypass.
+        conservativeClampBelow: (mass) => mass >= 1874 && mass <= 2646,
         conservativePassThrough: (mass) => mass > 0 && mass <= 2646,
     },
     wind: {
@@ -1000,7 +1031,7 @@ const isRecommendedEngineSetting = (
 };
 
 const checkCG = (mass: number, cg: number, isLongRange: boolean, isMAM: boolean) => {
-    if (![mass, cg].every(Number.isFinite)) {
+    if (![mass, cg].every(Number.isFinite) || !checkMass(mass, isMAM)) {
         return NaN;
     }
     const maxForwardCGMass = isMAM ? maxGrossWeightAlt : maxGrossWeight;
@@ -1037,17 +1068,51 @@ const areLoadingCGsWithinLimits = (
 };
 
 const checkMass = (mass: number, mam: boolean) =>
-    Number.isFinite(mass) && mass <= (mam ? maxGrossWeightAlt : maxGrossWeight);
+    Number.isFinite(mass) && mass >= minFlightMass &&
+    mass <= (mam ? maxGrossWeightAlt : maxGrossWeight);
 
-const checkLoadingLimits = (stationMasses: number[], zeroFuelMass: number) =>
+const checkBaggageConfiguration = (stationMasses: number[], configuration: string) => {
+    const [, , , , standard, tube, forward, aft] = stationMasses;
+    switch (configuration) {
+        case 'standard': return tube === 0 && forward === 0 && aft === 0;
+        case 'standard-tube': return forward === 0 && aft === 0;
+        case 'extended': return standard === 0 && tube === 0;
+        default: return false;
+    }
+};
+
+const checkLoadingLimits = (
+    stationMasses: number[], zeroFuelMass: number, configuration: string,
+) =>
     stationMasses.length >= arms.length &&
     stationMasses.every(mass => Number.isFinite(mass) && mass >= 0) &&
-    Number.isFinite(zeroFuelMass) && zeroFuelMass <= maxZeroFuelWeight &&
+    Number.isFinite(zeroFuelMass) && zeroFuelMass >= minFlightMass &&
+    zeroFuelMass <= maxZeroFuelWeight &&
+    checkBaggageConfiguration(stationMasses, configuration) &&
     stationMasses[4] <= maxStandardBaggageWeight &&
     stationMasses[5] <= maxBaggageTubeWeight &&
     stationMasses[6] <= maxExtendedForwardBaggageWeight &&
     stationMasses[7] <= maxExtendedAftBaggageWeight &&
     stationMasses[6] + stationMasses[7] <= maxCombinedExtendedBaggageWeight;
+
+const oilAdjustment = (missingQuarts: number) => {
+    const mass = Number.isFinite(missingQuarts) && missingQuarts >= 0 &&
+        missingQuarts <= fullOilQuantity ? -missingQuarts * oilDensity : NaN;
+    return { mass, moment: mass * oilArm };
+};
+
+const landingLoading = (
+    zeroFuelMass: number, zeroFuelMoment: number,
+    departureFuel: number, landingFuel: number, modifiedGear: boolean,
+) => {
+    const fuelValid = [departureFuel, landingFuel].every(Number.isFinite) &&
+        landingFuel >= 0 && landingFuel <= departureFuel;
+    const mass = fuelValid ? zeroFuelMass + landingFuel * fuelDensity : NaN;
+    const moment = fuelValid ? zeroFuelMoment + landingFuel * fuelDensity * fuelArm : NaN;
+    const limit = modifiedGear ? maxLandingMassModified : maxLandingMassOriginal;
+    return { mass, moment, limit, withinLimit: Number.isFinite(mass) &&
+        mass >= minFlightMass && mass <= limit };
+};
 
 const refresh = () => {
     const weights = document.getElementById('weights')!;
@@ -1068,6 +1133,11 @@ const refresh = () => {
 
     let totalMass = parsePositiveValue(weights.querySelector('.empty-mass'));
     let totalMoment = parsePositiveValue(weights.querySelector('.empty-moment'));
+    const missingOil = parsePositiveValue(weights.querySelector('.oil-missing'));
+    const oil = oilAdjustment(missingOil);
+    totalMass += oil.mass;
+    totalMoment += oil.moment;
+    setValue(weights.querySelector('.oil-moment'), formatFloat(oil.moment));
     const stationMasses: number[] = [];
     for (let i = 0; i < massClasses.length; i++) {
         const mass = parsePositiveValue(weights.querySelector(massClasses[i]), 0);
@@ -1082,6 +1152,8 @@ const refresh = () => {
 
     const isMAM = (weights.querySelector('input[name="mam-40-227"]') as HTMLInputElement).checked;
     const isLongRange = (weights.querySelector('input[name="longrange-tank"]') as HTMLInputElement).checked;
+    const modifiedGear = weights.querySelector<HTMLInputElement>('input[name="modified-mlg"]')!.checked;
+    const baggageConfiguration = getValue(weights.querySelector('.baggage-config'));
     const fuelVolume = parsePositiveValue(weights.querySelector('.fuel-vol'));
     const maxFuelVolume = isLongRange ? maxFuelVolumeLong : maxFuelVolumeStd;
     const fuelMass = Number.isFinite(fuelVolume) && fuelVolume <= maxFuelVolume ? fuelVolume * fuelDensity : NaN;
@@ -1104,8 +1176,37 @@ const refresh = () => {
         isMAM,
     );
     const massOk = checkMass(totalMass, isMAM);
-    const loadingOk = massOk && checkLoadingLimits(stationMasses, zeroFuelMass);
+    const loadingOk = massOk && checkLoadingLimits(stationMasses, zeroFuelMass, baggageConfiguration);
     const wbOk = loadingOk && cgOk;
+    const loadingStatus = !Number.isFinite(oil.mass)
+        ? 'Enter oil not added between 0 and 8 qt.'
+        : !checkBaggageConfiguration(stationMasses, baggageConfiguration)
+            ? 'Baggage in uninstalled compartments must be zero.'
+            : totalMass < minFlightMass || zeroFuelMass < minFlightMass
+                ? 'Loading is below the published 1,720 lb CG envelope.'
+                : !loadingOk
+                    ? 'Check weight, fuel and baggage entries against their limits.'
+                    : !cgOk
+                        ? 'Zero-fuel or fueled CG is outside the permitted envelope.'
+                        : 'Within takeoff weight and CG limits.';
+    setValue(outputs.querySelector('.loading-status'), loadingStatus);
+
+    const landingFuel = parsePositiveValue(weights.querySelector('.landing-fuel'), fuelVolume);
+    const landing = landingLoading(zeroFuelMass, zeroFuelMoment, fuelVolume, landingFuel, modifiedGear);
+    const landingCG = landing.moment / landing.mass;
+    const landingValid = wbOk && checkCG(landing.mass, landingCG, isLongRange, isMAM) === 0;
+    const landingStatus = outputs.querySelector('.landing-status')!;
+    setValue(landingStatus, !wbOk
+        ? 'Landing unavailable: correct the loading above.'
+        : !Number.isFinite(landing.mass)
+            ? 'Landing fuel must be between zero and the entered fuel.'
+            : !landingValid
+                ? 'Landing CG or mass is outside the published envelope.'
+                : `Landing ${formatFloat(landing.mass)} lb / limit ${landing.limit} lb: ` +
+                    (landing.withinLimit ? 'within landing limit.' : 'OVER LIMIT; overweight estimate.'));
+    const landingStatusClasses = (landingStatus.parentNode as Element).classList;
+    if (landingValid && landing.withinLimit) landingStatusClasses.add('ok');
+    else landingStatusClasses.remove('ok');
 
     const massOutput = outputs.querySelector('.total-mass')!;
     const cgOutput = outputs.querySelector('.cg')!;
@@ -1145,19 +1246,22 @@ const refresh = () => {
     setValue(outputs.querySelector('.landing-obstacle'), formatInt(obst));
 
     if (wbOk) {
-        const takeoffClimbKias = interpolateAirspeed(vys, totalMass);
+        const takeoffDistanceClimbKias = interpolateAirspeed(takeoffDistanceClimbSpeeds, totalMass);
+        const takeoffClimbKias = interpolateAirspeed(takeoffClimbSpeeds, totalMass);
         const cruiseClimbKias = interpolateAirspeed(vclimbs, totalMass);
         setValue(outputs.querySelector('.climb-takeoff-speed'), formatInt(takeoffClimbKias));
         setValue(outputs.querySelector('.climb-cruise-speed'), formatInt(cruiseClimbKias));
         setValue(outputs.querySelector('.vg'), formatInt(interpolateAirspeed(vgs, totalMass)));
+        // Aircraft Data intentionally describes the entered departure loading.
+        // The optional landing-fuel estimate applies to Field Performance.
         setValue(outputs.querySelector('.vapp'),
             formatInts(
                 interpolateAirspeed(vappLdgs, totalMass),
                 interpolateAirspeed(vappTos, totalMass),
                 interpolateAirspeed(vappUp, totalMass),
             ));
-        setValue(outputs.querySelector('.takeoff-speed'), formatSlashInts(59, takeoffClimbKias));
-        const landingApproachSpeed = interpolateAirspeed(vappLdgs, totalMass);
+        setValue(outputs.querySelector('.takeoff-speed'), formatSlashInts(59, takeoffDistanceClimbKias));
+        const landingApproachSpeed = interpolateAirspeed(vappLdgs, landingValid ? landing.mass : NaN);
         setValue(outputs.querySelector('.landing-ldg-speed'), formatInt(landingApproachSpeed));
 
         let va = 94;
@@ -1183,10 +1287,10 @@ const refresh = () => {
             ));
             setValue(outputs.querySelector('.takeoff'), formatInt(takeoffCalc(pressAlt, oat, totalMass, wind, obst)));
             setValue(outputs.querySelector('.landing-ldg-ground'), formatInt(
-                landingCalc!(pressAlt, oat, totalMass, wind, 0),
+                landingCalc!(pressAlt, oat, landingValid ? landing.mass : NaN, wind, 0),
             ));
             setValue(outputs.querySelector('.landing-ldg'), formatInt(
-                landingCalc!(pressAlt, oat, totalMass, wind, obst),
+                landingCalc!(pressAlt, oat, landingValid ? landing.mass : NaN, wind, obst),
             ));
             const takeoffClimb = takeoffClimbCalc!(pressAlt, oat, totalMass);
             const cruiseClimb = cruiseClimbCalc!(pressAlt, oat, totalMass);
@@ -1200,6 +1304,9 @@ const refresh = () => {
             ));
         }
     } else {
+        for (const calculator of [takeoffCalc, landingCalc, takeoffClimbCalc, cruiseClimbCalc]) {
+            calculator?.clear();
+        }
         clearValue(outputs.querySelector('.climb-takeoff-speed'));
         clearValue(outputs.querySelector('.climb-cruise-speed'));
         clearValue(outputs.querySelector('.vg'));
@@ -1309,6 +1416,8 @@ const jurl = JsonUrl('lzma');
 const weightStateClasses = [
     'empty-mass',
     'empty-moment',
+    'oil-missing',
+    'baggage-config',
     'front-left-mass',
     'front-right-mass',
     'rear-left-mass',
@@ -1318,6 +1427,7 @@ const weightStateClasses = [
     'baggage-ext-forward-mass',
     'baggage-ext-aft-mass',
     'fuel-vol',
+    'landing-fuel',
 ] as const;
 const environmentStateClasses = [
     'oat',
@@ -1368,6 +1478,7 @@ const getUserData = () => {
     result['longrange-tank'] = weights.querySelector<HTMLInputElement>(
         'input[name="longrange-tank"]',
     )!.checked;
+    result['modified-mlg'] = weights.querySelector<HTMLInputElement>('input[name="modified-mlg"]')!.checked;
     return jurl.compress(result);
 };
 
@@ -1400,6 +1511,17 @@ const setUserData = async (data: string) => {
         }
         const weights = document.getElementById('weights')!;
         const env = document.getElementById('env')!;
+        // Old links contain no installation/oil/landing fields. Preserve their
+        // weights, infer only an unambiguous baggage layout, and use the lower
+        // original-gear landing limit until its modification is selected.
+        setValue(weights.querySelector('.oil-missing'), '0');
+        setValue(weights.querySelector('.landing-fuel'), '');
+        const hasMass = (key: string) => Number(state[key]) > 0;
+        const legacyBaggage: BaggageConfiguration =
+            hasMass('baggage-ext-forward-mass') || hasMass('baggage-ext-aft-mass')
+                ? 'extended' : hasMass('baggage-tube-mass') ? 'standard-tube' : 'standard';
+        setValue(weights.querySelector('.baggage-config'), legacyBaggage);
+        weights.querySelector<HTMLInputElement>('input[name="modified-mlg"]')!.checked = false;
         restoreText(weights, weightStateClasses, state);
         restoreText(env, environmentStateClasses, state);
         if (typeof state['mam-40-227'] === 'boolean') {
@@ -1409,6 +1531,10 @@ const setUserData = async (data: string) => {
         if (typeof state['longrange-tank'] === 'boolean') {
             weights.querySelector<HTMLInputElement>('input[name="longrange-tank"]')!.checked =
                 state['longrange-tank'];
+        }
+        if (typeof state['modified-mlg'] === 'boolean') {
+            weights.querySelector<HTMLInputElement>('input[name="modified-mlg"]')!.checked =
+                state['modified-mlg'];
         }
         writeStateCookie(data);
     } catch (error) {

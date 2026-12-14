@@ -48,7 +48,8 @@
             <tr class="header">
               <td class="checkbox-options" colspan="2">
                 <label><input type="checkbox" class="update" name="mam-40-227" checked><span>MÄM 40-227</span></label><br>
-                <label><input type="checkbox" class="update" name="longrange-tank"><span>Long-range Tank</span></label>
+                <label><input type="checkbox" class="update" name="longrange-tank"><span>Long-range Tank</span></label><br>
+                <label><input type="checkbox" class="update" name="modified-mlg"><span>Modified MLG (MÄM 40-123/e or OÄM 40-283)</span></label>
               </td>
               <td>Moment</td>
             </tr>
@@ -56,6 +57,11 @@
               <td>Empty Weight</td>
               <td><input type="text" class="empty-mass update max8" maxlength="8" inputmode="decimal" autocomplete="off" aria-label="Empty weight in pounds"></td>
               <td><input type="text" class="empty-moment update max8" maxlength="8" inputmode="decimal" autocomplete="off" aria-label="Empty-weight moment"></td>
+            </tr>
+            <tr>
+              <td>Oil not added (qt)</td>
+              <td><input type="text" class="oil-missing update max4" value="0" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Quarts of oil missing from the full 8-quart quantity"></td>
+              <td><span class="oil-moment"></span></td>
             </tr>
             <tr>
               <td>Front Seat L</td>
@@ -76,6 +82,14 @@
               <td>Rear Seat R</td>
               <td><input type="text" class="rear-right-mass update max3" maxlength="3" inputmode="decimal" autocomplete="off" aria-label="Rear-right seat weight in pounds"></td>
               <td><span class="rear-right-moment"></span></td>
+            </tr>
+            <tr>
+              <td>Baggage installed</td>
+              <td colspan="2"><select class="baggage-config update" aria-label="Installed baggage compartment">
+                <option value="standard">Standard</option>
+                <option value="standard-tube">Standard + tube</option>
+                <option value="extended">Extended</option>
+              </select></td>
             </tr>
             <tr>
               <td>Std. Baggage</td>
@@ -101,6 +115,11 @@
               <td>Fuel (gal)</td>
               <td><input type="text" class="fuel-vol update max2" maxlength="2" inputmode="decimal" autocomplete="off" aria-label="Fuel volume in gallons"></td>
               <td><span class="fuel-moment"></span></td>
+            </tr>
+            <tr>
+              <td>Landing fuel (gal)</td>
+              <td><input type="text" class="landing-fuel update max4" maxlength="4" inputmode="decimal" autocomplete="off" placeholder="Same" aria-label="Expected landing fuel in gallons; blank uses the entered fuel"></td>
+              <td></td>
             </tr>
             <tr>
               <td>Total (lb)</td>
@@ -184,6 +203,9 @@
               <td class="cg-wrapper"><span class="cg"></span></td>
             </tr>
             <tr>
+              <td colspan="4" class="calculation-note"><span class="loading-status" role="status"></span></td>
+            </tr>
+            <tr>
               <td colspan="3">Vg (KIAS)</td>
               <td><span class="vg"></span></td>
             </tr>
@@ -221,7 +243,7 @@
             </tr>
             <tr class="header">
               <td>Flaps</td>
-              <td>V<sub>LOF</sub> / climb (KIAS)</td>
+              <td>V<sub>LOF</sub> / climb-out (KIAS)</td>
               <td>Ground Roll</td>
               <td>Over <span class="takeoff-obstacle"></span> ft</td>
             </tr>
@@ -249,6 +271,12 @@
               <td class="result"><span class="landing-ldg-speed"></span></td>
               <td class="result"><span class="landing-ldg-ground"></span></td>
               <td class="result"><span class="landing-ldg"></span></td>
+            </tr>
+            <tr>
+              <td colspan="4" class="calculation-note landing-limit-wrapper"><span class="landing-status" role="status"></span></td>
+            </tr>
+            <tr>
+              <td colspan="4" class="calculation-note">Landing distances follow the AFM 5-21 nomograph. Its ground-roll result differs from the benchmark on AFM 5-19; see Basis and limitations.</td>
             </tr>
             </table>
             <table class="main performance-table climb-performance-table" id="climb-performance">
@@ -511,10 +539,10 @@
       <section class="card notes" aria-labelledby="basis-title">
         <h2 id="basis-title">Basis and limitations</h2>
         <ul>
-          <li><strong>Loading.</strong> Weight and CG use the AFM station arms, fuel and baggage limits, and the selected MÄM and tank configuration. CG is checked both at zero fuel and with the entered fuel.</li>
-          <li><strong>Field performance.</strong> Takeoff uses Flaps T/O and landing uses Flaps LDG on a level asphalt runway. The separate AFM Flaps UP landing chart is not implemented. No grass, wet-runway, runway-slope, or tailwind adjustment is calculated.</li>
-          <li><strong>Climb performance.</strong> Takeoff climb uses Flaps T/O and cruise climb uses Flaps UP, with the AFM power settings and mass-dependent speeds shown in the results.</li>
-          <li><strong>Coverage.</strong> Results are read from digitized AFM nomographs. Unsupported conditions return a blank result; favorable mass or headwind corrections beyond a charted range are not credited instead of being extrapolated.</li>
+          <li><strong>Loading.</strong> Empty weight includes 8 qt of oil. Enter oil not added to subtract its mass and moment (AFM 6.4.2). Oil operating minima remain 4 qt VFR / 6 qt IFR. CG is checked at zero fuel and with the entered fuel, within the published envelope starting at 1,720 lb. Select the installed baggage compartment; weights in other compartments must be zero.<br><strong>Landing loading.</strong> Landing fuel defaults to the entered fuel. The landing limit is 2,407 lb with the original main-gear strut or 2,535 lb with MÄM 40-123/e or OÄM 40-283. MÄM 40-227 increases takeoff mass only. Above-limit landing results are identified as overweight estimates.</li>
+          <li><strong>Field performance.</strong> Takeoff uses Flaps T/O, maximum power at 2,700 RPM, and the AFM 5.3.6 climb-out speed (at least 60 KIAS). Landing uses Flaps LDG. Both assume a level asphalt runway. The separate AFM Flaps UP landing chart is not implemented. No grass, wet-runway, runway-slope, or tailwind adjustment is calculated.<br><strong>Landing source discrepancy.</strong> At MSL/ISA, 2,535 lb and zero wind, AFM 5-19 gives approximately 1,155 ft ground roll; the AFM 5-21 nomograph reads about 944 ft. This calculator follows the graphic and does not resolve that source discrepancy. AFM 5-20 calls for landing distance available to cover the distance over a 50 ft obstacle.</li>
+          <li><strong>Climb performance.</strong> Takeoff climb uses Flaps T/O (AFM 5.3.7) and cruise climb uses Flaps UP (AFM 5.3.8), both at maximum power and 2,400 RPM, with the mass-dependent speeds shown in the results.</li>
+          <li><strong>Coverage.</strong> Results are read from digitized AFM nomographs. Unsupported conditions return a blank result; favorable mass or headwind corrections beyond a charted range are not credited. Below the drawn landing mass curves or takeoff obstacle curves, the lowest printed curve supplies a conservative distance bound.</li>
           <li><strong>Use.</strong> This is a planning aid, not approved flight-manual data. Verify the aircraft configuration, loading, result, and limitations against the current AFM for the specific aircraft.</li>
         </ul>
       </section>

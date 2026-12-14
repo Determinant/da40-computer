@@ -814,7 +814,8 @@ table.main td.below-recommended {
 .climb-performance-table col:nth-child(4) { width: 20%; }
 
 table.main td.mass-wrapper,
-table.main td.cg-wrapper {
+table.main td.cg-wrapper,
+table.main td.landing-limit-wrapper {
   color: #fff;
   background: var(--bad-fill);
   font-weight: 700;
@@ -824,6 +825,20 @@ table.main td.cg-wrapper {
 table.main td.ok {
   color: #fff;
   background: var(--good);
+}
+
+table.main td.calculation-note {
+  white-space: normal;
+  font-size: 0.8rem;
+  font-weight: 400;
+  text-align: left;
+}
+
+.baggage-config {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--control-fill);
 }
 
 .notes {
@@ -952,6 +967,7 @@ table.main input[type="text"].d-slope {
   }
 
   table.main input[type="text"],
+  .baggage-config,
   .table-edit {
     font-size: 16px;
   }

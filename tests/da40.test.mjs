@@ -79,6 +79,23 @@ const assertClose = (actual, expected, tolerance = 1e-9) => {
   );
 };
 
+// Independently checked against the shaded cells in DA 40 AFM Rev. 10,
+// pp. 5-6 and 5-7. These are recommendation bands, not availability limits.
+const afmRecommendedBands = [
+  [45, 1800, [0, 11000]],
+  [45, 2000, [10000, 13000]],
+  [45, 2200, [12000, 16000]],
+  [45, 2400, [15000, 17000]],
+  [55, 2000, [0, 9000]],
+  [55, 2200, [8000, 11000]],
+  [55, 2400, [10000, 13000]],
+  [65, 2000, null],
+  [65, 2200, [0, 7000]],
+  [65, 2400, [6000, 9000]],
+  [75, 2200, [0, 3000]],
+  [75, 2400, [2000, 5000]],
+];
+
 test('paired integer output is blank when a value is unavailable', () => {
   assert.equal(evaluate('formatInts(NaN, NaN)'), '');
   assert.equal(evaluate('formatInts(67.4, NaN)'), '');
@@ -181,9 +198,9 @@ test('direct-file operation does not access unsupported cookies', () => {
 });
 
 test('airspeed interpolation clamps below its table and rejects invalid inputs', () => {
-  assert.equal(evaluate('interpolateAirspeed(vys, 1800)'), 54);
-  assert.equal(evaluate('Number.isNaN(interpolateAirspeed(vys, 0))'), true);
-  assert.equal(evaluate('Number.isNaN(interpolateAirspeed(vys, 3000))'), true);
+  assert.equal(evaluate('interpolateAirspeed(takeoffClimbSpeeds, 1800)'), 54);
+  assert.equal(evaluate('Number.isNaN(interpolateAirspeed(takeoffClimbSpeeds, 0))'), true);
+  assert.equal(evaluate('Number.isNaN(interpolateAirspeed(takeoffClimbSpeeds, 3000))'), true);
   assert.equal(evaluate('Number.isNaN(interpolateAirspeed([54], 2205))'), true);
 });
 
@@ -226,24 +243,11 @@ test('engine performance data preserves representative AFM cells and recommendat
       column.rpm,
       column.recommendedAltitude,
     ])`),
-    [
-      [45, 1800, [0, 11000]],
-      [45, 2000, [10000, 13000]],
-      [45, 2200, [12000, 16000]],
-      [45, 2400, [14000, 17000]],
-      [55, 2000, [0, 9000]],
-      [55, 2200, [8000, 11000]],
-      [55, 2400, [10000, 13000]],
-      [65, 2000, null],
-      [65, 2200, [0, 7000]],
-      [65, 2400, [6000, 9000]],
-      [75, 2200, [0, 3000]],
-      [75, 2400, [2000, 5000]],
-    ],
+    afmRecommendedBands,
   );
 });
 
-test('AFM checksums cover every engine-performance and airspeed table cell', () => {
+test('data checksums detect changes to the audited engine and airspeed tables', () => {
   const engineData = evaluateJson(`({
     pressureAltitudes: enginePerformancePressureAltitudes,
     columns: enginePerformanceTable,
@@ -256,12 +260,13 @@ test('AFM checksums cover every engine-performance and airspeed table cell', () 
   );
   assert.equal(
     digest(engineData),
-    '1a2d6d00e4686a1b3ec862f21b575158f195b68a846c787be89641f4ac6cfea5',
+    'f6b821dc7a5e7b671ef335f629e9f37420d5b9d238618ba23d536eb652a321fe',
   );
 
   const airspeedData = evaluateJson(`({
     weightSteps,
-    takeoffClimbKias: vys,
+    takeoffDistanceClimbKias: takeoffDistanceClimbSpeeds,
+    takeoffClimbKias: takeoffClimbSpeeds,
     cruiseClimbKias: vclimbs,
     takeoffClimbKcas: vyCalibrated,
     cruiseClimbKcas: vclimbCalibrated,
@@ -272,7 +277,7 @@ test('AFM checksums cover every engine-performance and airspeed table cell', () 
   })`);
   assert.equal(
     digest(airspeedData),
-    '44c3bf44fe4112ba0c19872bbedbbb6af736297c8a640f9870071a052ee8a409',
+    '603e023db377626068da807c01a8ebdeb1e98470f57538a4505a4af6abc20484',
   );
 });
 
@@ -312,7 +317,8 @@ test('every exact AFM engine and airspeed entry round-trips through the calculat
   assert.equal(comparisons, 240);
 
   const schedules = evaluateJson(`[
-    vys,
+    takeoffDistanceClimbSpeeds,
+    takeoffClimbSpeeds,
     vclimbs,
     vyCalibrated,
     vclimbCalibrated,
@@ -322,7 +328,8 @@ test('every exact AFM engine and airspeed entry round-trips through the calculat
     vappUp,
   ]`);
   const roundTrippedSchedules = evaluateJson(`[
-    vys,
+    takeoffDistanceClimbSpeeds,
+    takeoffClimbSpeeds,
     vclimbs,
     vyCalibrated,
     vclimbCalibrated,
@@ -394,14 +401,20 @@ test('engine-performance interpolation is bounded by the AFM table', () => {
 test('recommended engine settings follow the AFM gray bands conservatively', () => {
   const cases = [
     ['lower edge included', 0, 1800, 22.7, true],
-    ['below altitude band', 13000, 2400, 15.5, false],
-    ['at altitude band', 14000, 2400, 15.3, true],
+    ['unshaded 14000 ft cell', 14000, 2400, 15.3, false],
+    ['between unshaded and shaded altitude cells', 14500, 2400, 15.15, false],
+    ['at altitude band', 15000, 2400, 15.0, true],
+    ['inside altitude band', 15500, 2400, 14.85, true],
+    ['last published altitude', 17000, 2400, 14.5, true],
+    ['mixed RPM recommendations at 14000 ft', 14000, 2300, 15.7, false],
+    ['both RPM recommendations at 15000 ft', 15000, 2300, 15.4, true],
     ['unrecommended column', 0, 2000, 26.8, false],
     ['below 75% altitude band', 1000, 2400, 25.5, false],
     ['at 75% altitude band', 2000, 2400, 25.2, true],
     ['all interpolation corners recommended', 6500, 2300, 22.075, true],
     ['mixed interpolation corners', 5500, 2300, 22.4, false],
-    ['recommended 75% setting', 0, 2200, 26.1, true],
+    ['recommended 75% setting', 0, 2200, 27.3, true],
+    ['recommended interpolated 70% setting', 0, 2200, 26.1, true],
     ['unrecommended interpolated power', 0, 2400, 24.6, false],
     ['outside table', 18000, 2400, 14, false],
   ];
@@ -483,6 +496,69 @@ test('engine display preserves fuel flow, power and AFM recommendation behavior'
   assert.equal(ui.nodes['.ep-slider'].disabled, true);
 });
 
+test('engine UI keeps 45% at 2400 RPM available but unshaded below 15000 ft', () => {
+  const ui = engineUI();
+  ui.edit('.ep-rpm', '2400');
+  for (const [altitude, mp, recommended] of [
+    [14000, '15.3', false],
+    [14500, '15.15', false],
+    [15000, '15.0', true],
+    [17000, '14.5', true],
+    [14000, '15.3', false],
+  ]) {
+    ui.edit('.ep-alt', String(altitude));
+    ui.edit('.ep-mp', mp);
+    assert.equal(ui.nodes['.ep-power'].textContent, '45%');
+    assert.equal(ui.nodes['.ep-fuel'].textContent, '6.60 gal/h');
+    assert.equal(ui.nodes['.ep-result'].classList.contains('gray'), recommended);
+    assert.equal(ui.nodes['.ep-slider'].title.includes('AFM recommended'), recommended);
+  }
+  // Check the same boundary when power is the input and MP is calculated.
+  ui.edit('.ep-slider', '45');
+  ui.edit('.ep-alt', '15000');
+  assert.equal(ui.nodes['.ep-mp'].value, '15.00');
+  assert.equal(ui.nodes['.ep-result'].classList.contains('gray'), true);
+  ui.edit('.ep-alt', '14999');
+  assert.equal(ui.nodes['.ep-result'].classList.contains('gray'), false);
+  ui.edit('.ep-alt', '14000');
+  assert.equal(ui.nodes['.ep-mp'].value, '15.30');
+  assert.equal(ui.nodes['.ep-result'].classList.contains('gray'), false);
+});
+
+test('engine UI recommendations match all published AFM bands in both input modes', () => {
+  let comparisons = 0;
+  for (const [power, rpm, band] of afmRecommendedBands) {
+    const column = evaluateJson(`enginePerformanceTable.find(
+      column => column.power === ${power} && column.rpm === ${rpm})`);
+    const ui = engineUI();
+    ui.edit('.ep-rpm', String(rpm));
+    for (const bestPower of [false, true]) {
+      const mixture = bestPower ? 'bestPower' : 'bestEconomy';
+      const flow = column.fuelFlow[mixture];
+      if (flow === null) continue;
+      ui.edit('.ep-best-power', bestPower);
+      for (let index = 0; index < column.manifoldPressure.length; index++) {
+        const mp = column.manifoldPressure[index];
+        if (mp === null) continue;
+        const altitude = index * 1000;
+        const recommended = band !== null && band[0] <= altitude && altitude <= band[1];
+        ui.edit('.ep-alt', String(altitude));
+        ui.edit('.ep-mp', String(mp));
+        for (const mode of ['MP', 'power']) {
+          if (mode === 'power') ui.edit('.ep-slider', String(power));
+          const label = `${power}% / ${rpm} RPM / ${altitude} ft / ${mixture} / ${mode}`;
+          assert.equal(ui.nodes['.ep-power'].textContent, `${power}%`, label);
+          assert.equal(ui.nodes['.ep-fuel'].textContent, `${flow.toFixed(2)} gal/h`, label);
+          assert.equal(ui.nodes['.ep-result'].classList.contains('gray'), recommended, label);
+          assert.equal(ui.nodes['.ep-slider'].title.includes('AFM recommended'), recommended, label);
+          comparisons++;
+        }
+      }
+    }
+  }
+  assert.equal(comparisons, 438);
+});
+
 test('most recent engine input controls the reverse calculation and output highlighting', () => {
   const ui = engineUI();
   ui.edit('.ep-rpm', '2400');
@@ -532,7 +608,7 @@ test('climb CAS tables match conservative AFM chart readings', () => {
 });
 
 test('climb gradient uses mass-dependent calibrated airspeed', () => {
-  assert.equal(evaluate('interpolateAirspeed(vys, 2205)'), 60);
+  assert.equal(evaluate('interpolateAirspeed(takeoffClimbSpeeds, 2205)'), 60);
   assertClose(
     evaluate(
       'feetPerNauticalMile(600, calibratedToTrueAirspeed(interpolateAirspeed(vyCalibrated, 2205), 0, 15))',
@@ -567,20 +643,61 @@ test('nomograph fallbacks ignore only favorable adjustments', () => {
 });
 
 test('loading limits enforce zero-fuel and baggage limits', () => {
-  const checkLimits = (masses, zeroFuelMass) =>
-    evaluate(`checkLoadingLimits(${JSON.stringify(masses)}, ${zeroFuelMass})`);
-  const atLimits = [180, 180, 150, 150, 66, 11, 60, 40];
-  const overStationLimits = [
-    ['standard baggage', [180, 180, 150, 150, 67, 11, 60, 40]],
-    ['baggage tube', [180, 180, 150, 150, 66, 12, 60, 40]],
-    ['combined extended baggage', [180, 180, 150, 150, 66, 11, 61, 40]],
-    ['extended aft baggage', [180, 180, 150, 150, 66, 11, 60, 41]],
-  ];
+  const checkLimits = (baggage, configuration, zeroFuelMass = 2535) =>
+    evaluate(`checkLoadingLimits([180,180,150,150,${baggage}], ${zeroFuelMass}, '${configuration}')`);
+  // AFM 2.7 / 6.4.3: independently check each limit in its installed layout.
+  for (const [baggage, configuration] of [
+    [[66, 0, 0, 0], 'standard'], [[66, 11, 0, 0], 'standard-tube'],
+    [[0, 0, 60, 40], 'extended'], [[0, 0, 100, 0], 'extended'],
+  ]) {
+    assert.equal(checkLimits(baggage, configuration), true);
+    assert.equal(checkLimits(baggage, configuration, 2536), false);
+    assert.equal(checkLimits(baggage, configuration, 1719), false);
+  }
+  for (const [baggage, configuration] of [
+    [[67, 0, 0, 0], 'standard'], [[66, 12, 0, 0], 'standard-tube'],
+    [[0, 0, 61, 40], 'extended'], [[0, 0, 60, 41], 'extended'],
+    [[66, 11, 60, 40], 'standard-tube'], [[66, 11, 60, 40], 'extended'],
+    [[0, 1, 0, 0], 'standard'], [[1, 0, 0, 0], 'extended'],
+    [[0, 0, 0, 0], 'unknown'],
+  ]) {
+    assert.equal(checkLimits(baggage, configuration), false, `${configuration}: ${baggage}`);
+  }
+});
 
-  assert.equal(checkLimits(atLimits, 2535), true);
-  assert.equal(checkLimits(atLimits, 2536), false);
-  for (const [name, masses] of overStationLimits) {
-    assert.equal(checkLimits(masses, 2535), false, name);
+test('oil not added subtracts both mass and the forward oil moment', () => {
+  assert.deepEqual(evaluateJson('oilAdjustment(2)'), { mass: -3.72, moment: -3.72 * 39.4 });
+  for (const quarts of ['-1', '8.01', 'NaN', 'Infinity']) {
+    assert.equal(evaluate(`Number.isNaN(oilAdjustment(${quarts}).mass)`), true);
+  }
+});
+
+test('published CG envelope has a lower mass boundary and configuration-specific upper boundary', () => {
+  for (const mass of [0, 1600, 1719.99]) {
+    assert.equal(evaluate(`checkMass(${mass}, true)`), false);
+    assert.equal(evaluate(`Number.isNaN(checkCG(${mass}, 98, false, true))`), true);
+  }
+  assert.equal(evaluate('checkCG(1720, 98, false, false)'), 0);
+  assert.equal(evaluate('Number.isNaN(checkCG(2536, 98, false, false))'), true);
+  assert.equal(evaluate('checkCG(2646, 98, false, true)'), 0);
+});
+
+test('landing loading uses remaining fuel and the gear-specific AFM limit', () => {
+  const original = evaluateJson('landingLoading(2200, 220000, 40, 40, false)');
+  assertClose(original.mass, 2440.4);
+  assert.equal(original.limit, 2407);
+  assert.equal(original.withinLimit, false);
+  assert.equal(evaluate('landingLoading(2200, 220000, 40, 40, true).withinLimit'), true);
+  assert.equal(evaluate('landingLoading(2407, 240700, 0, 0, false).withinLimit'), true);
+  assert.equal(evaluate('landingLoading(2407.01, 240701, 0, 0, false).withinLimit'), false);
+  assert.equal(evaluate('landingLoading(2535, 253500, 0, 0, true).withinLimit'), true);
+  assert.equal(evaluate('landingLoading(2535.01, 253501, 0, 0, true).withinLimit'), false);
+  const reduced = evaluateJson('landingLoading(2200, 220000, 40, 20, false)');
+  assertClose(reduced.mass, 2320.2);
+  assertClose(reduced.moment, 232440.7);
+  assert.equal(reduced.withinLimit, true);
+  for (const fuel of ['-1', '40.01', 'NaN']) {
+    assert.equal(evaluate(`Number.isNaN(landingLoading(2200, 220000, 40, ${fuel}, true).mass)`), true);
   }
 });
 

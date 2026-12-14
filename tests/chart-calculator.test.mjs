@@ -24,6 +24,7 @@ const da40Source = await readFile(
   new URL('../dist/assets/js/da40.js', import.meta.url),
   'utf8',
 );
+const da40Html = await readFile(new URL('../public/da40.html', import.meta.url), 'utf8');
 
 const tokenizePath = (pathData) =>
   pathData.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g) ?? [];
@@ -269,7 +270,7 @@ const context = vm.createContext({
     querySelectorAll() { return []; },
   },
   JsonUrl() {
-    return { compress: async () => '', decompress: async () => ({}) };
+    return { compress: async value => JSON.stringify(value), decompress: async value => JSON.parse(value) };
   },
   navigator: { clipboard: { writeText() {} } },
   URL,
@@ -326,6 +327,10 @@ vm.runInContext(`
     ...landingChart, wind: undefined, obst: undefined,
   });
   globalThis.landingNoObstCalc = createChartCalculator({ ...landingChart, obst: undefined });
+  globalThis.landingWithoutMassBoundCalc = createChartCalculator({
+    ...landingChart,
+    mass: { ...landingChart.mass, conservativeClampBelow: undefined },
+  });
   globalThis.takeoffClimbPressCalc = createChartCalculator({
     ...takeoffClimbChart, mass: undefined,
   });
@@ -360,6 +365,407 @@ const assertNear = (actual, expected, tolerance, label) => {
     `${label}: expected ${actual} to be within ${tolerance} of ${expected}`,
   );
 };
+
+// Model native inputs and visible spans from the actual page. Unknown selectors
+// fail rather than returning the same inert node for unrelated output fields.
+const makeFormRegion = markup => {
+  const nodes = new Map();
+  for (const [tag] of markup.matchAll(/<(?:input|span)\b[^>]*>|<select\b[^>]*>[\s\S]*?<\/select>/g)) {
+    const classes = new Set((tag.match(/\bclass="([^"]*)"/)?.[1] ?? '').split(/\s+/));
+    const node = {
+      ...(/^<(?:input|select)\b/.test(tag) ? { value: tag.match(/\bvalue="([^"]*)"/)?.[1] ?? '' } : {}),
+      innerText: '',
+      checked: /\schecked(?:\s|>)/.test(tag),
+      classList: {
+        add(name) { classes.add(name); },
+        remove(name) { classes.delete(name); },
+        contains(name) { return classes.has(name); },
+        [Symbol.iterator]() { return classes.values(); },
+      },
+      parentNode: { classList: { add() {}, remove() {} } },
+    };
+    for (const name of classes) if (name) nodes.set(`.${name}`, node);
+    const name = tag.match(/\bname="([^"]*)"/)?.[1];
+    if (name) nodes.set(`input[name="${name}"]`, node);
+  }
+  return {
+    querySelector(selector) {
+      assert.ok(nodes.has(selector), `Missing DA40 form element: ${selector}`);
+      return nodes.get(selector);
+    },
+  };
+};
+
+const withPerformanceUI = callback => {
+  const table = id => da40Html.match(new RegExp(`<table\\b[^>]*id="${id}"[\\s\\S]*?</table>`))?.[0];
+  const regions = {
+    weights: makeFormRegion(table('weights')),
+    env: makeFormRegion(table('env')),
+    'summary-outputs': makeFormRegion(da40Html.match(
+      /<div id="summary-outputs">([\s\S]*?)<dialog/,
+    )?.[1]),
+  };
+  const originalGetElement = context.document.getElementById;
+  const originalCookie = context.document.cookie;
+  context.document.getElementById = id => regions[id] ?? originalGetElement(id);
+  const set = (region, selector, value) => {
+    const node = regions[region].querySelector(selector);
+    if (typeof value === 'boolean') node.checked = value;
+    else node.value = String(value);
+  };
+  const ui = {
+    set,
+    setMass(mass) {
+      // A synthetic, in-envelope loading lets each speed-table mass reach the UI.
+      const emptyMass = mass - 150 - 20 * 6.01;
+      set('weights', '.empty-mass', emptyMass.toFixed(1));
+      set('weights', '.empty-moment', (emptyMass * 99).toFixed(1));
+      set('weights', '.front-left-mass', '150');
+      set('weights', '.fuel-vol', '20');
+    },
+    refresh() { vm.runInContext('refresh()', context); },
+    output(selector) { return regions['summary-outputs'].querySelector(selector).innerText; },
+    input(selector) { return regions.weights.querySelector(selector).value; },
+    checked(name) { return regions.weights.querySelector(`input[name="${name}"]`).checked; },
+    save() { return vm.runInContext('getUserData()', context); },
+    restore(data) { context.savedTestData = data; return vm.runInContext('setUserData(savedTestData)', context); },
+  };
+  const restoreDocument = () => {
+    context.document.getElementById = originalGetElement;
+    context.document.cookie = originalCookie;
+  };
+  try {
+    const result = callback(ui);
+    if (result?.then) return result.finally(restoreDocument);
+    restoreDocument();
+    return result;
+  } catch (error) {
+    restoreDocument();
+    throw error;
+  }
+};
+
+// Capture only paths owned by the four UI calculators, independently of the
+// extra calculator variants used by the geometry and interpolation tests.
+const withChartTraces = callback => {
+  const originalCreateElement = context.document.createElementNS;
+  const originalCalculators = vm.runInContext(
+    '[takeoffCalc, landingCalc, takeoffClimbCalc, cruiseClimbCalc]', context,
+  );
+  const traces = {};
+  try {
+    for (const name of ['takeoff', 'landing', 'takeoffClimb', 'cruiseClimb']) {
+      const paths = traces[name] = [];
+      context.document.createElementNS = () => {
+        const path = makeTracePath();
+        paths.push(path);
+        return path;
+      };
+      vm.runInContext(`${name}Calc = createChartCalculator(${name}Chart)`, context);
+    }
+    return callback(Object.fromEntries(Object.entries(traces).map(([name, paths]) =>
+      [name, () => paths.map(path => path.attributes.get('d') ?? '')],
+    )));
+  } finally {
+    context.document.createElementNS = originalCreateElement;
+    context.originalCalculators = originalCalculators;
+    vm.runInContext(
+      '[takeoffCalc, landingCalc, takeoffClimbCalc, cruiseClimbCalc] = originalCalculators',
+      context,
+    );
+    delete context.originalCalculators;
+  }
+};
+
+test('field and climb UI use their separate AFM speed schedules', () => {
+  withPerformanceUI(ui => {
+    // AFM 5-11 / 5-14 / 5-16 / 5-19 and 3-4. Intermediate values use
+    // linear interpolation rounded upward, as for the original Vy schedule.
+    for (const [mass, distanceClimb, takeoffClimb, cruiseClimb, approach, emergency] of [
+      [1874, 60, 54, 60, 58, '58, 59, 60'],
+      [2000, 60, 57, 64, 60, '60, 62, 64'],
+      [2205, 60, 60, 68, 63, '63, 66, 68'],
+      [2206, 61, 61, 69, 64, '64, 67, 69'],
+      [2370, 63, 63, 71, 67, '67, 69, 71'],
+      [2535, 66, 66, 73, 71, '71, 72, 73'],
+      [2646, 67, 67, 76, 73, '73, 74, 76'],
+    ]) {
+      ui.setMass(mass);
+      ui.refresh();
+      assert.equal(ui.output('.takeoff-speed'), `59 / ${distanceClimb}`, `${mass} lb: field speed`);
+      assert.equal(ui.output('.climb-takeoff-speed'), String(takeoffClimb), `${mass} lb: takeoff climb`);
+      assert.equal(ui.output('.climb-cruise-speed'), String(cruiseClimb), `${mass} lb: cruise climb`);
+      assert.equal(ui.output('.landing-ldg-speed'), String(approach), `${mass} lb: normal landing`);
+      assert.equal(ui.output('.vapp'), emergency, `${mass} lb: emergency speeds`);
+      assert.equal(ui.output('.vg'), String(cruiseClimb), `${mass} lb: best glide`);
+    }
+  });
+});
+
+test('field and climb UI keep chart results, units and invalid states in their own rows', () => {
+  withPerformanceUI(ui => {
+    ui.setMass(2205);
+    ui.set('env', '.field-alt', '2000');
+    ui.set('env', '.headwind', '10');
+    ui.refresh();
+    for (const [selector, expected, tolerance] of [
+      ['.takeoff-ground', 558, 25], ['.takeoff', 985, 35],
+      ['.landing-ldg-ground', 624, 25], ['.landing-ldg', 1329, 50],
+    ]) {
+      assertNear(Number(ui.output(selector)), expected, tolerance, selector);
+    }
+    assert.equal(ui.output('.takeoff-obstacle'), '50');
+    assert.equal(ui.output('.landing-obstacle'), '50');
+    ui.set('env', '.obst', '0');
+    ui.refresh();
+    assert.equal(ui.output('.takeoff'), ui.output('.takeoff-ground'));
+    assert.equal(ui.output('.landing-ldg'), ui.output('.landing-ldg-ground'));
+    assert.equal(ui.output('.takeoff-obstacle'), '0');
+    assert.equal(ui.output('.landing-obstacle'), '0');
+
+    ui.set('env', '.field-alt', '0');
+    ui.refresh();
+    const takeoffRate = Number(ui.output('.climb-takeoff-rate'));
+    const cruiseRate = Number(ui.output('.climb-cruise-rate'));
+    assertNear(takeoffRate, 1160, 25, 'takeoff climb ft/min');
+    assertNear(cruiseRate, 1050, 25, 'cruise climb ft/min');
+    // At MSL/ISA, TAS equals CAS: 64 / 73 kt from the AFM calibration plot.
+    assert.equal(ui.output('.climb-takeoff-gradient'), (takeoffRate * 60 / (64 - 10)).toFixed(0));
+    assert.equal(ui.output('.climb-cruise-gradient'), (cruiseRate * 60 / (73 - 10)).toFixed(0));
+
+    ui.set('weights', '.empty-moment', '');
+    ui.refresh();
+    for (const selector of [
+      '.takeoff-speed', '.takeoff-ground', '.takeoff',
+      '.landing-ldg-speed', '.landing-ldg-ground', '.landing-ldg',
+      '.climb-takeoff-speed', '.climb-takeoff-rate', '.climb-takeoff-gradient',
+      '.climb-cruise-speed', '.climb-cruise-rate', '.climb-cruise-gradient',
+      '.vg', '.vapp', '.va',
+    ]) assert.equal(ui.output(selector), '', `${selector}: stale value after invalid loading`);
+  });
+});
+
+test('invalid loading clears every chart trace and valid loading redraws it', () => {
+  withChartTraces(traces => withPerformanceUI(ui => {
+    ui.setMass(2205);
+    ui.refresh();
+    const before = Object.fromEntries(Object.entries(traces).map(([name, read]) => {
+      assert.ok(read().some(Boolean), `${name}: expected a visible starting trace`);
+      return [name, read()];
+    }));
+    for (const [selector, invalid] of [
+      ['.empty-mass', ''], ['.empty-moment', '300000'],
+      ['.oil-missing', '9'], ['.fuel-vol', '41'], ['.baggage-std-mass', '67'],
+    ]) {
+      const valid = ui.input(selector);
+      ui.set('weights', selector, invalid);
+      ui.refresh();
+      assert.equal(ui.output('.takeoff'), '');
+      for (const [name, read] of Object.entries(traces)) {
+        assert.ok(read().every(value => value === ''), `${selector}: stale ${name} trace`);
+      }
+      ui.set('weights', selector, valid);
+      ui.refresh();
+      for (const [name, read] of Object.entries(traces)) {
+        assert.deepEqual(read(), before[name], `${selector}: ${name} did not recover`);
+      }
+    }
+    ui.setMass(2400);
+    ui.refresh();
+    for (const [name, read] of Object.entries(traces)) {
+      assert.ok(read().some(Boolean), `${name}: new loading has no trace`);
+      assert.notDeepEqual(read(), before[name], `${name}: trace did not follow new loading`);
+    }
+  }));
+});
+
+test('unavailable field results clear partial traces without clearing valid climb traces', () => {
+  withChartTraces(traces => withPerformanceUI(ui => {
+    ui.setMass(2205);
+    ui.refresh();
+    const before = Object.fromEntries(Object.entries(traces).map(([name, read]) => [name, read()]));
+    for (const [selector, invalid, valid] of [
+      ['.headwind', '-1', '0'], ['.obst', '51', '50'],
+    ]) {
+      ui.set('env', selector, invalid);
+      ui.refresh();
+      for (const name of ['takeoff', 'landing']) {
+        assert.ok(traces[name]().every(value => value === ''), `${selector}: partial ${name} trace`);
+      }
+      assert.equal(ui.output('.takeoff'), '');
+      assert.equal(ui.output('.landing-ldg'), '');
+      for (const name of ['takeoffClimb', 'cruiseClimb']) {
+        assert.deepEqual(traces[name](), before[name], `${selector}: valid ${name} trace changed`);
+      }
+      ui.set('env', selector, valid);
+      ui.refresh();
+      for (const [name, read] of Object.entries(traces)) assert.deepEqual(read(), before[name]);
+    }
+  }));
+});
+
+test('invalid landing fuel clears only the landing trace and restoring fuel redraws it', () => {
+  withChartTraces(traces => withPerformanceUI(ui => {
+    ui.setMass(2205);
+    ui.refresh();
+    const before = Object.fromEntries(Object.entries(traces).map(([name, read]) => [name, read()]));
+    ui.set('weights', '.landing-fuel', '21');
+    ui.refresh();
+    assert.equal(ui.output('.landing-ldg'), '');
+    assert.ok(traces.landing().every(value => value === ''), 'partial landing trace remains');
+    for (const name of ['takeoff', 'takeoffClimb', 'cruiseClimb']) {
+      assert.deepEqual(traces[name](), before[name], `${name}: unrelated trace changed`);
+    }
+    ui.set('weights', '.landing-fuel', '');
+    ui.refresh();
+    assert.deepEqual(traces.landing(), before.landing);
+  }));
+});
+
+test('loading UI rejects the oil-induced aft-CG crossing and incompatible baggage', () => {
+  withPerformanceUI(ui => {
+    ui.setMass(2200);
+    // Full-oil moment independently chosen for 2200 lb at 101.95 in.
+    ui.set('weights', '.empty-moment', '198259.3');
+    ui.refresh();
+    assert.equal(ui.output('.cg'), '101.95');
+    assert.notEqual(ui.output('.takeoff'), '');
+    ui.set('weights', '.oil-missing', '2');
+    ui.refresh();
+    assert.equal(ui.output('.total-mass'), '2196.28');
+    assert.equal(ui.output('.cg'), '102.06>>');
+    assert.equal(ui.output('.takeoff'), '');
+    assert.match(ui.output('.loading-status'), /CG is outside/);
+    ui.set('weights', '.oil-missing', '0');
+    ui.setMass(2205);
+    ui.set('weights', '.baggage-config', 'extended');
+    ui.set('weights', '.baggage-ext-forward-mass', '60');
+    ui.set('weights', '.baggage-ext-aft-mass', '40');
+    ui.refresh();
+    assert.notEqual(ui.output('.takeoff'), '');
+    ui.set('weights', '.baggage-std-mass', '1');
+    ui.refresh();
+    assert.equal(ui.output('.takeoff'), '');
+    assert.match(ui.output('.loading-status'), /uninstalled/);
+    ui.set('weights', '.baggage-std-mass', '0');
+    ui.set('weights', '.baggage-ext-forward-mass', '0');
+    ui.set('weights', '.baggage-ext-aft-mass', '0');
+    ui.setMass(1600);
+    ui.refresh();
+    assert.equal(ui.output('.takeoff-speed'), '');
+    assert.match(ui.output('.loading-status'), /1,720 lb/);
+  });
+});
+
+test('landing UI uses landing fuel and gear limits independently of takeoff MAM', () => {
+  withPerformanceUI(ui => {
+    ui.setMass(2500);
+    ui.refresh();
+    const takeoff = ui.output('.takeoff');
+    const originalLanding = ui.output('.landing-ldg');
+    const departureVapp = ui.output('.vapp');
+    assert.match(ui.output('.landing-status'), /2500.00 lb \/ limit 2407 lb: OVER LIMIT/);
+    ui.set('weights', 'input[name="modified-mlg"]', true);
+    ui.refresh();
+    assert.match(ui.output('.landing-status'), /limit 2535 lb: within landing limit/);
+    assert.equal(ui.output('.landing-ldg'), originalLanding);
+    ui.set('weights', 'input[name="modified-mlg"]', false);
+    ui.set('weights', '.landing-fuel', '0');
+    ui.refresh();
+    assert.match(ui.output('.landing-status'), /2379.80 lb \/ limit 2407 lb: within landing limit/);
+    assert.equal(ui.output('.landing-ldg'), String(calculate('landing', 0, 15, 2379.8, 0, 50)));
+    assert.equal(ui.output('.landing-ldg-speed'), '68');
+    assert.equal(ui.output('.takeoff'), takeoff);
+    // Aircraft Data intentionally uses departure loading, independently of
+    // the optional landing-fuel estimate in Field Performance.
+    assert.equal(ui.output('.vapp'), departureVapp);
+    ui.set('weights', '.landing-fuel', '21');
+    ui.refresh();
+    for (const selector of ['.landing-ldg', '.landing-ldg-ground', '.landing-ldg-speed']) {
+      assert.equal(ui.output(selector), '');
+    }
+    assert.match(ui.output('.landing-status'), /Landing fuel must/);
+    assert.equal(ui.output('.takeoff'), takeoff);
+    assert.equal(ui.output('.vapp'), departureVapp);
+    ui.set('weights', '.landing-fuel', '');
+    ui.refresh();
+    assert.equal(ui.output('.landing-ldg'), originalLanding);
+  });
+});
+
+test('saved loading retains new fields and migrates old links without accepting mixed baggage', async () => {
+  await withPerformanceUI(async ui => {
+    ui.setMass(2400);
+    ui.set('weights', '.oil-missing', '2');
+    ui.set('weights', '.landing-fuel', '10');
+    ui.set('weights', '.baggage-config', 'extended');
+    ui.set('weights', '.baggage-ext-forward-mass', '20');
+    ui.set('weights', 'input[name="modified-mlg"]', true);
+    const saved = await ui.save();
+    ui.set('weights', '.oil-missing', '0');
+    await ui.restore(saved);
+    assert.equal(ui.input('.oil-missing'), '2');
+    assert.equal(ui.input('.landing-fuel'), '10');
+    assert.equal(ui.input('.baggage-config'), 'extended');
+    assert.equal(ui.checked('modified-mlg'), true);
+    const legacy = JSON.parse(saved);
+    for (const key of ['oil-missing', 'landing-fuel', 'baggage-config', 'modified-mlg']) delete legacy[key];
+    await ui.restore(JSON.stringify(legacy));
+    assert.equal(ui.input('.oil-missing'), '0');
+    assert.equal(ui.input('.landing-fuel'), '');
+    assert.equal(ui.input('.baggage-config'), 'extended');
+    assert.equal(ui.checked('modified-mlg'), false);
+    legacy['baggage-std-mass'] = '10';
+    await ui.restore(JSON.stringify(legacy));
+    assert.equal(ui.input('.baggage-std-mass'), '10');
+    assert.match(ui.output('.loading-status'), /uninstalled/);
+    assert.equal(ui.output('.takeoff'), '');
+  });
+});
+
+test('cold maximum-mass takeoff and climb follow the AFM graphic reference condition', () => {
+  // Visually read AFM 5-13 / 5-15: MSL, -20 C, 1200 kg. No mass or
+  // wind correction is needed; the original first-curve clipping was wrong.
+  assertNear(calculate('takeoff', 0, -20, 2646, 0, 0), 210 * 3.28084, 20, 'ground roll');
+  assertNear(calculate('takeoffClimb', 0, -20, 2646), 1140, 20, 'takeoff climb');
+});
+
+test('landing below the mass-curve family uses a printed upper bound and retains the mass increase', () => {
+  // AFM 5-21 lowest printed mass curve: at 1200 kg its exit is about
+  // 670 m over 50 ft and the subsequent obstacle panel gives about 310 m
+  // ground roll. This is a conservative graphical bound, not a new 6% formula.
+  assertNear(calculate('landing', 0, 15, 2646, 0, 50), 670 * 3.28084, 25, '50 ft bound');
+  assertNear(calculate('landing', 0, 15, 2646, 0, 0), 310 * 3.28084, 25, 'ground bound');
+  for (const obstacle of [0, 50]) {
+    const low = calculate('landing', 0, 15, 2535, 0, obstacle);
+    const high = calculate('landing', 0, 15, 2646, 0, obstacle);
+    assert.ok(high > low * 1.04, `mass increase lost at obstacle ${obstacle}`);
+    assertFiniteNondecreasing([2535, 2560, 2600, 2646].map(mass =>
+      calculate('landing', 0, 15, mass, 0, obstacle)), 'landing mass curve');
+  }
+});
+
+test('the landing mass bound never shortens a previously available distance', () => {
+  let increased = 0;
+  for (const altitude of [0, 2000, 5000, 8000, 10000]) {
+    for (const oat of [-20, 0, 15, 30, 50]) {
+      for (const mass of [1874, 2094, 2205, 2535, 2646]) {
+        for (const wind of [0, 10, 20]) {
+          for (const obstacle of [0, 25, 50]) {
+            const inputs = [altitude, oat, mass, wind, obstacle];
+            const previous = calculate('landingWithoutMassBound', ...inputs);
+            const bounded = calculate('landing', ...inputs);
+            if (Number.isFinite(previous)) {
+              assert.ok(bounded >= previous, `nonconservative landing bound: ${inputs}`);
+              if (bounded > previous) increased++;
+            } else assert.equal(Number.isNaN(bounded), true);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(increased > 0, 'the boundary cases must exercise the new bound');
+});
 
 test('original chart initialization survives an optional side-tool failure', () => {
   vm.runInContext(`
@@ -552,7 +958,7 @@ test('published and worked AFM nomograph references are reproduced', () => {
   }
 });
 
-test('digitized AFM nomograph calculations retain their broad-grid checksums', () => {
+test('chart checksums detect changes after the independent reference and bound checks', () => {
   const altitudes = [0, 2000, 4000, 6000, 8000, 10000];
   const temperatures = [-20, 0, 15, 30, 50];
   const masses = [1874, 2205, 2535, 2646];
@@ -599,7 +1005,7 @@ test('digitized AFM nomograph calculations retain their broad-grid checksums', (
 
   assert.deepEqual(result, {
     takeoff: '38323778ac7bc8976b8fba2cb2540b041e890e032c67b6fd853fdb47abc70b70',
-    landing: '7bf5b61b6b294abd695bbb6bbc1c117d3d3b69dc97f2d45c9e506a1c88f940ef',
+    landing: 'c34cc603c464640ff9d7c57a32e0b24808b84298da9663a0f6bc4b1dba7e31d7',
     takeoffClimb: 'dc0c7b86fc26e60f774393effa35a87567494ad1b19c023fd10464f2942477ef',
     cruiseClimb: '87bfc15a58145702e7f0471ad094dde18f2e2b29e795c4efd70019965d361bbb',
   });
@@ -622,7 +1028,7 @@ test('obstacle-panel reference edges preserve the preceding distance', () => {
   }
 });
 
-test('every correction-panel reference edge preserves its preceding result', () => {
+test('correction-panel reference edges preserve input when no boundary bound is needed', () => {
   for (const [chart, referenceObstacle, climb] of [
     ['takeoff', 0, false],
     ['landing', 50, false],
