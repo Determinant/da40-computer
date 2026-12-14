@@ -622,6 +622,72 @@ test('invalid landing fuel clears only the landing trace and restoring fuel redr
   }));
 });
 
+test('chart boundary notes follow valid departure and landing results and clear on correction', () => {
+  withPerformanceUI(ui => {
+    const selectors = ['.takeoff-chart-limits', '.landing-chart-limits',
+      '.climb-takeoff-chart-limits', '.climb-cruise-chart-limits'];
+    ui.setMass(1900);
+    ui.set('weights', '.landing-fuel', '0');
+    ui.set('env', '.headwind', '25');
+    ui.refresh();
+    assert.equal(ui.output('.takeoff-chart-limits'), 'Chart headwind limited to 20 kt.');
+    assert.equal(ui.output('.landing-chart-limits'),
+      'Chart mass limited to 1,874 lb. Chart headwind limited to 20 kt.');
+    for (const selector of selectors.slice(2)) {
+      assert.equal(ui.output(selector), 'Chart mass limited to 2,094 lb.');
+    }
+    assert.equal(ui.output('.total-mass'), '1900.00');
+    assert.equal(ui.input('.landing-fuel'), '0');
+
+    // An unsupported obstacle clears its distance/trace, but the valid ground
+    // roll still uses the stated reference and must keep its note.
+    ui.set('env', '.obst', '51');
+    ui.refresh();
+    assert.equal(ui.output('.takeoff'), '');
+    assert.notEqual(ui.output('.takeoff-ground'), '');
+    assert.equal(ui.output('.takeoff-chart-limits'), 'Chart headwind limited to 20 kt.');
+    ui.set('env', '.obst', '50');
+
+    ui.set('weights', '.landing-fuel', '21');
+    ui.refresh();
+    assert.equal(ui.output('.landing-chart-limits'), '');
+    assert.equal(ui.output('.takeoff-chart-limits'), 'Chart headwind limited to 20 kt.');
+    ui.set('weights', '.landing-fuel', '0');
+
+    ui.set('env', '.headwind', '-1');
+    ui.refresh();
+    for (const selector of selectors.slice(0, 2)) assert.equal(ui.output(selector), '');
+    for (const selector of selectors.slice(2)) assert.notEqual(ui.output(selector), '');
+    ui.set('env', '.headwind', '25');
+
+    ui.set('env', '.oat', '51');
+    ui.refresh();
+    for (const selector of selectors) assert.equal(ui.output(selector), '');
+    ui.set('env', '.oat', '15');
+    ui.refresh();
+    for (const selector of selectors) assert.notEqual(ui.output(selector), '');
+
+    const moment = ui.input('.empty-moment');
+    ui.set('weights', '.empty-moment', '');
+    ui.refresh();
+    for (const selector of selectors) assert.equal(ui.output(selector), '');
+    ui.set('weights', '.empty-moment', moment);
+    ui.refresh();
+    for (const selector of selectors) assert.notEqual(ui.output(selector), '');
+
+    ui.setMass(2400);
+    ui.set('weights', '.landing-fuel', '');
+    ui.set('env', '.headwind', '0');
+    ui.refresh();
+    for (const selector of selectors) assert.equal(ui.output(selector), '');
+    ui.set('env', '.field-alt', '-100');
+    ui.refresh();
+    for (const selector of selectors) {
+      assert.equal(ui.output(selector), 'Chart pressure altitude limited to 0 ft.');
+    }
+  });
+});
+
 test('loading UI rejects the oil-induced aft-CG crossing and incompatible baggage', () => {
   withPerformanceUI(ui => {
     ui.setMass(2200);
@@ -1006,8 +1072,9 @@ test('chart checksums detect changes after the independent reference and bound c
   assert.deepEqual(result, {
     takeoff: '38323778ac7bc8976b8fba2cb2540b041e890e032c67b6fd853fdb47abc70b70',
     landing: 'c34cc603c464640ff9d7c57a32e0b24808b84298da9663a0f6bc4b1dba7e31d7',
-    takeoffClimb: 'dc0c7b86fc26e60f774393effa35a87567494ad1b19c023fd10464f2942477ef',
-    cruiseClimb: '87bfc15a58145702e7f0471ad094dde18f2e2b29e795c4efd70019965d361bbb',
+    // The 1874 lb samples now retain the 2094 lb boundary's climb credit.
+    takeoffClimb: '4ba0e59b07e456249bf950c61a3b6d7d712a1036cc934c5dc9c2cfc69bb9b317',
+    cruiseClimb: 'b188f71ff6740893aaac375c53a06dec74be99cf6345c97d946c8799d56e8919',
   });
 });
 
@@ -1078,9 +1145,9 @@ test('dense interpolation grids contain no unsupported holes or performance reve
   };
   const altitudes = [0, 2500, 5000, 7500, 10000];
   const temperatures = [-20, -5, 15, 30, 50];
-  const masses = [1874, 2094, 2205, 2400, 2646];
-  const climbMasses = [2094, 2205, 2400, 2646];
-  const winds = [0, 5, 10, 15, 20];
+  const masses = [1720, 1873, 1874, 2094, 2205, 2400, 2646];
+  const climbMasses = [1720, 1874, 2093, 2094, 2205, 2400, 2646];
+  const winds = [0, 5, 10, 15, 20, 21, 40];
   const obstacles = [0, 10, 25, 40, 50];
 
   for (const chart of ['takeoff', 'landing']) {
@@ -1198,16 +1265,82 @@ test('landing corrections move only in their AFM directions', () => {
   );
 });
 
-test('climb interpolation remains monotonic and the light-mass fallback is conservative', () => {
+test('climb interpolation retains the lightest charted mass credit below its boundary', () => {
   for (const chart of ['takeoffClimb', 'cruiseClimb']) {
-    const rates = [2646, 2535, 2400, 2205, 2094].map((mass) =>
+    const rates = [2646, 2535, 2400, 2205, 2094, 2093, 1874, 1720].map((mass) =>
       calculate(chart, 6000, 0, mass));
     assertNondecreasing(rates, `${chart}: heavier-to-lighter mass must not reduce climb rate`);
 
-    const maxMassRate = calculate(chart, 10000, 5, 2646);
+    const boundaryRate = calculate(chart, 10000, 5, 2094);
     const lightFallback = calculate(chart, 10000, 5, 2000);
-    assert.equal(lightFallback, maxMassRate);
+    assert.equal(lightFallback, boundaryRate);
     assert.ok(Number.isFinite(lightFallback));
+  }
+  assert.equal(calculate('takeoffClimb', 0, 15, 2093), 1241);
+  assert.equal(calculate('cruiseClimb', 0, 15, 2093), 1128);
+});
+
+test('favorable mass and headwind limits retain exactly the nearest chart reference', () => {
+  for (const altitude of [0, 2000, 6000, 10000]) {
+    for (const oat of [-20, 15, 30, 50]) {
+      for (const chart of ['takeoff', 'landing']) {
+        for (const obstacle of [0, 25, 50]) {
+          const reference = calculate(chart, altitude, oat, 1874, 20, obstacle);
+          for (const mass of [1720, 1800, 1873.99, 1874]) {
+            for (const wind of [20, 20.01, 21, 40]) {
+              assert.equal(calculate(chart, altitude, oat, mass, wind, obstacle), reference,
+                `${chart}: boundary mass/wind at ${[altitude, oat, mass, wind, obstacle]}`);
+            }
+          }
+        }
+      }
+      for (const chart of ['takeoffClimb', 'cruiseClimb']) {
+        const reference = calculate(chart, altitude, oat, 2094);
+        for (const mass of [1720, 1874, 2093.99]) {
+          assert.equal(calculate(chart, altitude, oat, mass), reference,
+            `${chart}: boundary mass at ${[altitude, oat, mass]}`);
+        }
+      }
+    }
+  }
+  assert.equal(calculate('takeoff', 0, 15, 2205, 21, 50), 882);
+  assert.equal(calculate('landing', 0, 15, 2205, 21, 50), 893);
+});
+
+test('limited chart traces end at the same references as their boundary calculations', () => {
+  withChartTraces(traces => {
+    for (const [chart, bounded, reference] of [
+      ['takeoff', [2000, 15, 1800, 25, 50], [2000, 15, 1874, 20, 50]],
+      ['landing', [2000, 15, 1800, 25, 0], [2000, 15, 1874, 20, 0]],
+      ['takeoffClimb', [0, 15, 2093], [0, 15, 2094]],
+      ['cruiseClimb', [0, 15, 2093], [0, 15, 2094]],
+    ]) {
+      const expected = calculate(chart, ...reference);
+      const expectedTrace = traces[chart]();
+      assert.ok(expectedTrace.some(Boolean));
+      assert.equal(calculate(chart, ...bounded), expected);
+      assert.deepEqual(traces[chart](), expectedTrace, `${chart}: trace must stop at the used boundary`);
+    }
+  });
+});
+
+test('favorable input limits do not admit invalid mass, adverse inputs or truncated pressure curves', () => {
+  for (const chart of ['takeoff', 'landing', 'takeoffClimb', 'cruiseClimb']) {
+    for (const mass of [-1, 0, 2646.01, NaN, Infinity]) {
+      assert.ok(Number.isNaN(calculate(chart, 2000, 15, mass, 25, 50)), `${chart}: mass ${mass}`);
+    }
+    for (const [altitude, oat] of [[10001, 15], [10000, 50], [2000, -21], [2000, 51]]) {
+      assert.ok(Number.isNaN(calculate(chart, altitude, oat, 1800, 25, 50)),
+        `${chart}: unsupported pressure/temperature ${altitude}/${oat}`);
+    }
+  }
+  for (const chart of ['takeoff', 'landing']) {
+    for (const wind of [-0.01, -10, NaN, Infinity]) {
+      assert.ok(Number.isNaN(calculate(chart, 2000, 15, 1800, wind, 50)));
+    }
+    for (const obstacle of [-1, 51]) {
+      assert.ok(Number.isNaN(calculate(chart, 2000, 15, 1800, 25, obstacle)));
+    }
   }
 });
 

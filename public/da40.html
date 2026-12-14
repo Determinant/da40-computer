@@ -253,6 +253,9 @@
               <td class="result"><span class="takeoff-ground"></span></td>
               <td class="result"><span class="takeoff"></span></td>
             </tr>
+            <tr class="chart-limit-row">
+              <td colspan="4" class="calculation-note"><span class="chart-limits takeoff-chart-limits" role="status"></span></td>
+            </tr>
             <tr class="section-title">
               <td colspan="4">
                 <div class="section-heading">
@@ -271,6 +274,9 @@
               <td class="result"><span class="landing-ldg-speed"></span></td>
               <td class="result"><span class="landing-ldg-ground"></span></td>
               <td class="result"><span class="landing-ldg"></span></td>
+            </tr>
+            <tr class="chart-limit-row">
+              <td colspan="4" class="calculation-note"><span class="chart-limits landing-chart-limits" role="status"></span></td>
             </tr>
             <tr>
               <td colspan="4" class="calculation-note landing-limit-wrapper"><span class="landing-status" role="status"></span></td>
@@ -305,11 +311,17 @@
               <td><span class="climb-takeoff-rate"></span></td>
               <td><span class="climb-takeoff-gradient"></span></td>
             </tr>
+            <tr class="chart-limit-row">
+              <td colspan="4" class="calculation-note"><span class="chart-limits climb-takeoff-chart-limits" role="status"></span></td>
+            </tr>
             <tr>
               <td>Cruise · UP</td>
               <td><span class="climb-cruise-speed"></span></td>
               <td><span class="climb-cruise-rate"></span></td>
               <td><span class="climb-cruise-gradient"></span></td>
+            </tr>
+            <tr class="chart-limit-row">
+              <td colspan="4" class="calculation-note"><span class="chart-limits climb-cruise-chart-limits" role="status"></span></td>
             </tr>
             </table>
           </div>
@@ -539,11 +551,11 @@
       <section class="card notes" aria-labelledby="basis-title">
         <h2 id="basis-title">Basis and limitations</h2>
         <ul>
-          <li><strong>Loading.</strong> Empty weight includes 8 qt of oil. Enter oil not added to subtract its mass and moment (AFM 6.4.2). Oil operating minima remain 4 qt VFR / 6 qt IFR. CG is checked at zero fuel and with the entered fuel, within the published envelope starting at 1,720 lb. Select the installed baggage compartment; weights in other compartments must be zero.<br><strong>Landing loading.</strong> Landing fuel defaults to the entered fuel. The landing limit is 2,407 lb with the original main-gear strut or 2,535 lb with MÄM 40-123/e or OÄM 40-283. MÄM 40-227 increases takeoff mass only. Above-limit landing results are identified as overweight estimates.</li>
-          <li><strong>Field performance.</strong> Takeoff uses Flaps T/O, maximum power at 2,700 RPM, and the AFM 5.3.6 climb-out speed (at least 60 KIAS). Landing uses Flaps LDG. Both assume a level asphalt runway. The separate AFM Flaps UP landing chart is not implemented. No grass, wet-runway, runway-slope, or tailwind adjustment is calculated.<br><strong>Landing source discrepancy.</strong> At MSL/ISA, 2,535 lb and zero wind, AFM 5-19 gives approximately 1,155 ft ground roll; the AFM 5-21 nomograph reads about 944 ft. This calculator follows the graphic and does not resolve that source discrepancy. AFM 5-20 calls for landing distance available to cover the distance over a 50 ft obstacle.</li>
-          <li><strong>Climb performance.</strong> Takeoff climb uses Flaps T/O (AFM 5.3.7) and cruise climb uses Flaps UP (AFM 5.3.8), both at maximum power and 2,400 RPM, with the mass-dependent speeds shown in the results.</li>
-          <li><strong>Coverage.</strong> Results are read from digitized AFM nomographs. Unsupported conditions return a blank result; favorable mass or headwind corrections beyond a charted range are not credited. Below the drawn landing mass curves or takeoff obstacle curves, the lowest printed curve supplies a conservative distance bound.</li>
-          <li><strong>Use.</strong> This is a planning aid, not approved flight-manual data. Verify the aircraft configuration, loading, result, and limitations against the current AFM for the specific aircraft.</li>
+          <li><strong>Loading.</strong> Empty weight assumes 8 qt of oil; “Oil not added” subtracts oil weight and moment (AFM 6.4.2). Minimum oil: 4 qt VFR / 6 qt IFR. CG is checked at zero fuel and with the entered fuel; the envelope starts at 1,720 lb. Use only installed baggage compartments.<br><strong>Landing weight.</strong> Blank landing fuel uses departure fuel. Limits: 2,407 lb with the original main-gear strut; 2,535 lb with MÄM 40-123/e or OÄM 40-283. MÄM 40-227 raises the takeoff limit only. Higher landing weights are marked as overweight estimates.</li>
+          <li><strong>Field performance.</strong> Level asphalt runway. Takeoff: Flaps T/O, maximum power, 2,700 RPM, AFM 5.3.6 climb-out speed (at least 60 KIAS). Landing: Flaps LDG. No grass, wet-runway, slope, or tailwind corrections; no Flaps UP landing.<br><strong>Landing discrepancy.</strong> At MSL/ISA, 2,535 lb and zero wind, AFM 5-19 lists about 1,155 ft ground roll; this calculator reads 944 ft from the AFM 5-21 chart. The sources disagree. AFM 5-20 bases required runway length on the 50 ft obstacle distance.</li>
+          <li><strong>Climb performance.</strong> Maximum power at 2,400 RPM; Flaps T/O for takeoff climb, Flaps UP for cruise climb (AFM 5.3.7–8). Speeds vary with weight and appear beside the results.</li>
+          <li><strong>Coverage.</strong> Distances and climb rates follow digitized AFM charts. Favorable mass and headwind inputs stop at the nearest chart reference, identified beside the results. Where drawn curves cannot be followed, conservative bounds omit unsupported corrections or use the lowest printed curve; other unsupported conditions leave results blank. Engine power and fuel flow use ISA tables, without a temperature correction.</li>
+          <li><strong>Use.</strong> Check results and operating limits against your aircraft’s current AFM.</li>
         </ul>
       </section>
       <p class="source">Source: DA 40 AFM, Doc. 6.01.01-E, Rev. 10, 18-Sep-2023 · © 2023 Ted Yin &lt;tederminant@gmail.com&gt; · <a href="LICENSE.txt">MIT License</a> · <a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></p>

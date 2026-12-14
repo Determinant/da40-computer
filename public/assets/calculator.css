@@ -827,6 +827,10 @@ table.main td.ok {
   background: var(--good);
 }
 
+tr.chart-limit-row:has(.chart-limits:empty) {
+  display: none;
+}
+
 table.main td.calculation-note {
   white-space: normal;
   font-size: 0.8rem;

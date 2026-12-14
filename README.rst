@@ -7,6 +7,10 @@ DA40 performance is calculated directly from the original digitized SVG charts.
 Invalid inputs clear the affected calculation traces; restoring valid inputs
 redraws them. Aircraft Data speeds, including Vapp, use the entered departure
 loading. Optional landing fuel affects the separate Landing Distance results.
+Favorable inputs stop at the nearest chart reference: masses below 1,874 lb
+for field distances or 2,094 lb for climb use those boundary masses, and
+headwinds above 20 kt retain 20 kt of credit. The calculation traces and notes
+show the reference used. No additional performance is extrapolated beyond it.
 
 The deployable app also includes ``da62.html``, a DA62 weight-and-balance,
 takeoff, landing, climb, and fuel-flow calculator based on DA 62 AFM

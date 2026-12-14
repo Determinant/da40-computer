@@ -11,6 +11,10 @@ type ChartStep = {
     curves: string[];
     marks?: number[];
     getX: (input: number) => number | null;
+    inputLimit?: {
+        apply: (input: number) => number;
+        note: string;
+    };
     conservativePassThrough?: (input: number) => boolean;
     conservativeClampBelow?: (input: number) => boolean;
 };
@@ -38,6 +42,7 @@ type ChartCalculator = {
         obst?: number,
     ): number;
     clear: () => void;
+    readonly boundaryNotes: readonly string[];
 };
 
 type FuelMixture = 'bestEconomy' | 'bestPower';
@@ -201,6 +206,7 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
     const svg = chartRoot && findChartElement(chartRoot, chart.svg);
     const canvas = chartRoot && findChartElement(chartRoot, chart.canvas);
     const tracePaths: SVGPathElement[] = [];
+    const boundaryNotes: string[] = [];
     let traceY: number | null = null;
     let traceRightX: number | null = null;
     const clear = () => {
@@ -209,11 +215,12 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
         }
         traceY = null;
         traceRightX = null;
+        boundaryNotes.length = 0;
     };
 
     if (!chartRoot || !svg || !canvas) {
         console.warn(`Chart unavailable: ${chart.doc}`);
-        return Object.assign(() => NaN, { clear });
+        return Object.assign(() => NaN, { clear, boundaryNotes });
     }
 
     const prepareStep = (step: ChartStep): StepCalculator | null => {
@@ -253,6 +260,13 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
         return (output: number | null, input: number) => {
             if (output === null || !Number.isFinite(output) || !Number.isFinite(input)) {
                 return null;
+            }
+            if (step.inputLimit) {
+                const limited = step.inputLimit.apply(input);
+                if (limited !== input) {
+                    boundaryNotes.push(step.inputLimit.note);
+                    input = limited;
+                }
             }
             const entry = traceY === null || traceRightX === null
                 ? null
@@ -346,7 +360,7 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
 
     if (!inputPress || (chart.mass && !inputMass) || (chart.wind && !inputWind) ||
         (chart.obst && !inputObst)) {
-        return Object.assign(() => NaN, { clear });
+        return Object.assign(() => NaN, { clear, boundaryNotes });
     }
 
     const calculate = (alt: number, oat: number, mass?: number, wind?: number, obst?: number) => {
@@ -356,6 +370,7 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
         }
         if (alt < 0) {
             alt = 0;
+            boundaryNotes.push('Chart pressure altitude limited to 0 ft.');
         }
         if (alt > 10000) {
             return NaN;
@@ -378,7 +393,20 @@ const createChartCalculator = (chart: ChartDefinition): ChartCalculator => {
         }
         return result;
     };
-    return Object.assign(calculate, { clear });
+    return Object.assign(calculate, { clear, boundaryNotes });
+};
+
+const calculateFieldDistances = (
+    calculator: ChartCalculator,
+    alt: number, oat: number, mass: number, wind: number, obstacle: number,
+) => {
+    const ground = calculator(alt, oat, mass, wind, 0);
+    // The second calculation clears the calculator's previous notes. Retain
+    // notes for a valid ground roll even if the requested obstacle is invalid.
+    const notes = new Set(calculator.boundaryNotes);
+    const distance = calculator(alt, oat, mass, wind, obstacle);
+    for (const note of calculator.boundaryNotes) notes.add(note);
+    return { ground, distance, note: [...notes].join(' ') };
 };
 
 const hasStringValue = (element: Element): element is Element & { value: string } =>
@@ -612,6 +640,17 @@ const momentClasses = [
     '.baggage-ext-aft-moment',
 ];
 
+// Keep the credit supported by the nearest favorable chart reference, without
+// inventing performance beyond it. Nonpositive mass remains invalid.
+const minimumChartMass = (mass: number): NonNullable<ChartStep['inputLimit']> => ({
+    apply: input => input > 0 ? Math.max(input, mass) : input,
+    note: `Chart mass limited to ${mass.toLocaleString('en-US')} lb.`,
+});
+const chartHeadwindLimit: NonNullable<ChartStep['inputLimit']> = {
+    apply: input => Math.min(input, 20),
+    note: 'Chart headwind limited to 20 kt.',
+};
+
 const takeoffChart: ChartDefinition = {
     doc: 'takeoff',
     svg: 'svg2',
@@ -634,6 +673,7 @@ const takeoffChart: ChartDefinition = {
         x: 'path1700',
         y: 'path1698',
         curves: ['path1708', 'path1706', 'path1704', 'path1702'],
+        inputLimit: minimumChartMass(1874),
         getX: (mass) => {
             const minMass = 1874;
             const maxMass = 2646;
@@ -642,14 +682,15 @@ const takeoffChart: ChartDefinition = {
             }
             return (maxMass - mass) / (maxMass - minMass);
         },
-        // Ignoring a favorable reduction from the 2646 lb reference mass
-        // leaves a conservative (longer) take-off distance.
+        // If the drawn family cannot be followed, omit only the correction
+        // that has no usable curve. Out-of-range light masses are capped above.
         conservativePassThrough: (mass) => mass > 0 && mass <= 2646,
     },
     wind: {
         x: 'path1816',
         y: 'path1814',
         curves: ['path1856', 'path1854', 'path1852', 'path1850', 'path1848', 'path1846'],
+        inputLimit: chartHeadwindLimit,
         getX: (wind) => {
             const minWind = 0;
             const maxWind = 20;
@@ -658,8 +699,7 @@ const takeoffChart: ChartDefinition = {
             }
             return (wind - minWind) / (maxWind - minWind);
         },
-        // The input is headwind only. Omitting its credit leaves the zero-wind
-        // distance, which is conservative.
+        // Omit wind credit only if the drawn family cannot be followed.
         conservativePassThrough: (wind) => wind >= 0,
     },
     obst: {
@@ -709,6 +749,7 @@ const landingChart: ChartDefinition = {
         x: 'path1317',
         y: 'path1315',
         curves: ['path1339', 'path1341', 'path1397', 'path1399', 'path1401', 'path1403'],
+        inputLimit: minimumChartMass(1874),
         getX: (mass) => {
             const minMass = 1874;
             const maxMass = 2646;
@@ -727,6 +768,7 @@ const landingChart: ChartDefinition = {
         x: 'path1381',
         y: 'path1379',
         curves: ['path642', 'path1199', 'path1201', 'path1249', 'path1296', 'path1298', 'path1300'],
+        inputLimit: chartHeadwindLimit,
         getX: (wind) => {
             const minWind = 0;
             const maxWind = 20;
@@ -782,6 +824,7 @@ const takeoffClimbChart: ChartDefinition = {
         x: 'path1332',
         y: 'path1330',
         curves: ['path1353', 'path1355', 'path1357', 'path1359', 'path1361', 'path1363', 'path1365'],
+        inputLimit: minimumChartMass(2094),
         getX: (mass) => {
             const minMass = 2094;
             const maxMass = 2646;
@@ -790,9 +833,8 @@ const takeoffClimbChart: ChartDefinition = {
             }
             return (maxMass - mass) / (maxMass - minMass);
         },
-        // The chart's mass scale stops at 2094 lb. For a lighter airplane,
-        // carrying the 2646 lb base rate straight through is a conservative
-        // lower bound rather than extrapolating the mass correction.
+        // Lighter inputs use 2094 lb. Omit the correction only if the drawn
+        // family cannot be followed at the selected (or bounded) mass.
         conservativePassThrough: (mass) => mass > 0 && mass <= 2646,
     },
     // A climb rate is available performance, so do not round it upward.
@@ -823,6 +865,7 @@ const cruiseClimbChart: ChartDefinition = {
         x: 'path1375',
         y: 'path1377',
         curves: ['path1398', 'path1400', 'path1402', 'path1404', 'path1429', 'path1431', 'path1433'],
+        inputLimit: minimumChartMass(2094),
         getX: (mass) => {
             const minMass = 2094;
             const maxMass = 2646;
@@ -1282,20 +1325,24 @@ const refresh = () => {
         const takeoffClimbGroundSpeed = calibratedToTrueAirspeed(takeoffClimbKcas, pressAlt, oat) - wind;
         const cruiseClimbGroundSpeed = calibratedToTrueAirspeed(cruiseClimbKcas, pressAlt, oat) - wind;
         if (takeoffCalc !== undefined) {
-            setValue(outputs.querySelector('.takeoff-ground'), formatInt(
-                takeoffCalc(pressAlt, oat, totalMass, wind, 0),
-            ));
-            setValue(outputs.querySelector('.takeoff'), formatInt(takeoffCalc(pressAlt, oat, totalMass, wind, obst)));
-            setValue(outputs.querySelector('.landing-ldg-ground'), formatInt(
-                landingCalc!(pressAlt, oat, landingValid ? landing.mass : NaN, wind, 0),
-            ));
-            setValue(outputs.querySelector('.landing-ldg'), formatInt(
-                landingCalc!(pressAlt, oat, landingValid ? landing.mass : NaN, wind, obst),
-            ));
+            const takeoffDistances = calculateFieldDistances(
+                takeoffCalc, pressAlt, oat, totalMass, wind, obst,
+            );
+            const landingDistances = calculateFieldDistances(
+                landingCalc!, pressAlt, oat, landingValid ? landing.mass : NaN, wind, obst,
+            );
+            setValue(outputs.querySelector('.takeoff-ground'), formatInt(takeoffDistances.ground));
+            setValue(outputs.querySelector('.takeoff'), formatInt(takeoffDistances.distance));
+            setValue(outputs.querySelector('.takeoff-chart-limits'), takeoffDistances.note);
+            setValue(outputs.querySelector('.landing-ldg-ground'), formatInt(landingDistances.ground));
+            setValue(outputs.querySelector('.landing-ldg'), formatInt(landingDistances.distance));
+            setValue(outputs.querySelector('.landing-chart-limits'), landingDistances.note);
             const takeoffClimb = takeoffClimbCalc!(pressAlt, oat, totalMass);
             const cruiseClimb = cruiseClimbCalc!(pressAlt, oat, totalMass);
             setValue(outputs.querySelector('.climb-takeoff-rate'), formatInt(takeoffClimb));
             setValue(outputs.querySelector('.climb-cruise-rate'), formatInt(cruiseClimb));
+            setValue(outputs.querySelector('.climb-takeoff-chart-limits'), takeoffClimbCalc!.boundaryNotes.join(' '));
+            setValue(outputs.querySelector('.climb-cruise-chart-limits'), cruiseClimbCalc!.boundaryNotes.join(' '));
             setValue(outputs.querySelector('.climb-takeoff-gradient'), formatInt(
                 feetPerNauticalMile(takeoffClimb, takeoffClimbGroundSpeed),
             ));
@@ -1322,6 +1369,10 @@ const refresh = () => {
         clearValue(outputs.querySelector('.climb-cruise-rate'));
         clearValue(outputs.querySelector('.climb-takeoff-gradient'));
         clearValue(outputs.querySelector('.climb-cruise-gradient'));
+        clearValue(outputs.querySelector('.takeoff-chart-limits'));
+        clearValue(outputs.querySelector('.landing-chart-limits'));
+        clearValue(outputs.querySelector('.climb-takeoff-chart-limits'));
+        clearValue(outputs.querySelector('.climb-cruise-chart-limits'));
     }
 
     const isa = 15 - 1.98 * (pressAlt / 1000);
