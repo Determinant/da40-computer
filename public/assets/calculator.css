@@ -898,12 +898,20 @@ table.main input[type="text"].d-slope {
   min-width: 38px;
 }
 
-.pwa-status {
+.pwa-notices {
   position: fixed;
   z-index: 1000;
-  right: 12px;
-  bottom: 12px;
-  max-width: min(360px, calc(100vw - 48px));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+}
+
+.pwa-status,
+.pwa-update {
   padding: 8px 12px;
   border: 1px solid var(--muted);
   border-radius: 6px;
@@ -912,8 +920,34 @@ table.main input[type="text"].d-slope {
   box-shadow: 0 2px 8px rgb(23 32 51 / 25%);
 }
 
-.pwa-status[hidden] {
+.pwa-status[hidden],
+.pwa-update[hidden],
+#pwa-update-error[hidden],
+#pwa-update-open[hidden],
+#pwa-update-check[hidden] {
   display: none;
+}
+
+.pwa-update p {
+  margin: 8px 0;
+}
+
+.pwa-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pwa-update-actions button {
+  min-height: 44px;
+}
+
+.pwa-update-entry {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .charts {
@@ -1069,7 +1103,8 @@ table.main input[type="text"].d-slope {
 
   .buttons,
   #url,
-  .pwa-status,
+  .pwa-notices,
+  .pwa-update-entry,
   .aircraft-link,
   .tools-toggle,
   .theme-toggle,

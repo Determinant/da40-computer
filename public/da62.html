@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="app-build" content="__DA40_BUILD_ID__">
     <title>DA62 Computer</title>
     <meta name="description" content="DA62 weight, balance, takeoff, landing, climb, navigation, and flight-planning calculator.">
     <link rel="manifest" href="da62.webmanifest">
@@ -17,7 +18,20 @@
     <link rel="stylesheet" href="assets/calculator.css">
   </head>
   <body>
-    <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" hidden></div>
+    <div class="pwa-notices">
+      <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" hidden></div>
+      <aside id="pwa-update" class="pwa-update" aria-labelledby="pwa-update-title" hidden>
+        <div role="status" aria-live="polite">
+          <strong id="pwa-update-title">Update available</strong>
+          <p>A new version is ready. Save your aircraft inputs before updating; the page will reload.</p>
+        </div>
+        <p id="pwa-update-error" role="alert" hidden></p>
+        <div class="pwa-update-actions">
+          <button id="pwa-update-now" type="button">Update now</button>
+          <button id="pwa-update-later" type="button">Later</button>
+        </div>
+      </aside>
+    </div>
     <main id="da62-calculator" class="container">
       <header class="title">
         <div>
@@ -51,6 +65,7 @@
             <tr><td>Front Seat L</td><td><input type="text" class="front-left-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Front-left occupant weight in pounds"></td><td><span class="front-left-moment"></span></td></tr>
             <tr><td>Front Seat R</td><td><input type="text" class="front-right-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Front-right occupant weight in pounds"></td><td><span class="front-right-moment"></span></td></tr>
             <tr><td>Rear Row I · L</td><td><input type="text" class="row-one-left-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Rear row one left occupant weight in pounds"></td><td><span class="row-one-left-moment"></span></td></tr>
+            <tr><td>Rear Row I · Center</td><td><input type="text" class="row-one-center-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Rear row one center occupant weight in pounds"></td><td><span class="row-one-center-moment"></span></td></tr>
             <tr><td>Rear Row I · R</td><td><input type="text" class="row-one-right-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Rear row one right occupant weight in pounds"></td><td><span class="row-one-right-moment"></span></td></tr>
             <tr><td>Rear Row II · L</td><td><input type="text" class="row-two-left-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Optional rear row two left occupant weight in pounds"></td><td><span class="row-two-left-moment"></span></td></tr>
             <tr><td>Rear Row II · R</td><td><input type="text" class="row-two-right-mass update" maxlength="4" inputmode="decimal" autocomplete="off" aria-label="Optional rear row two right occupant weight in pounds"></td><td><span class="row-two-right-moment"></span></td></tr>
@@ -226,14 +241,18 @@
       <section class="card notes" aria-labelledby="basis-title">
         <h2 id="basis-title">Basis and limitations</h2>
         <ul>
-          <li><strong>Loading.</strong> Weight and CG use the AFM station arms, fuel and baggage limits, and the selected modifications. CG is checked with fuel loaded and empty and, when de-icing is installed, with fluid loaded and empty. De-icing fluid is limited to 35.2 lb from the published 3.9 US gal capacity and AFM density. Installed equipment, including weather radar and the dry TKS system, must already be included in the aircraft-specific empty weight and moment.</li>
-          <li><strong>Field performance.</strong> Takeoff and landing use the displayed AFM flap configurations on a dry, paved, level runway. Published headwind and tailwind corrections are applied; no grass, wet-runway, or runway-slope adjustment is calculated. The fuel-flow tool reports both the AFM per-engine value and the two-engine total.</li>
-          <li><strong>Climb performance.</strong> Takeoff and cruise climb assume both engines at 95% power. OEI assumes the remaining engine at 95%, the failed engine feathered and secured, Flaps UP, gear retracted, and no more than 5° bank. Go-around uses both engines at MAX, Flaps LDG, gear extended, and V<sub>REF</sub>. An OEI gradient below 3.3% is highlighted because the AFM does not recommend a continued takeoff.</li>
-          <li><strong>Coverage.</strong> Published OAT and ISA values are interpolation anchors. In accordance with AFM Section 5.2, weights from 3,527 through 3,968 lb use the 3,968 lb performance data and temperatures below the lowest available row value use that lowest value. Hatched cells and conditions above the published table bounds remain blank.</li>
-          <li><strong>Use.</strong> This is a planning aid, not approved flight-manual data. Verify the aircraft configuration, loading, result, and limitations against the current AFM for the specific aircraft.</li>
+          <li><strong>Loading.</strong> Takeoff, landing, and climb use the entered loading. AFM station arms, limits, and selected modifications apply. CG checks include loaded/empty fuel and, with TKS, loaded/empty fluid. TKS fluid input limit: 35.2 lb from 3.9 US gal and AFM density. Installed equipment, including weather radar and the dry TKS system, must be included in the aircraft-specific empty weight and moment.</li>
+          <li><strong>Field performance.</strong> Dry, paved, level runway; displayed flap configurations. Takeoff: both engines MAX. Landing: both IDLE, at V<sub>REF</sub>. AFM headwind and tailwind corrections apply; no grass, wet-runway, or slope correction (AFM 5.3.6, 5.3.12).</li>
+          <li><strong>Climb performance.</strong> Takeoff/cruise: both engines 95%, gear UP. OEI: remaining engine 95%; failed engine feathered and secured; Flaps UP, gear UP, one ball out, maximum 5° bank. Go-around: both MAX, Flaps LDG, gear DOWN, V<sub>REF</sub>. Gradients assume still air. An OEI gradient below 3.3% is highlighted: continued takeoff is not recommended by the AFM.</li>
+          <li><strong>Coverage.</strong> Distances and climb rates use linear interpolation between published OAT and ISA table values. Operating speeds use the AFM bands up to 4,407 lb and above. At 3,527–3,968 lb, use 3,968 lb performance; lower temperatures use the lowest available reference (AFM 5.2). Hatched cells and conditions above table bounds leave affected performance blank. Fuel flow shows per engine and both engines combined.</li>
+          <li><strong>Use.</strong> Check results and operating limits against your aircraft’s current AFM.</li>
         </ul>
       </section>
       <p class="source">Source: DA 62 AFM, Doc. 11.01.05-E, Rev. 2, 28-Aug-2025 · © 2023 Ted Yin &lt;tederminant@gmail.com&gt; · <a href="LICENSE.txt">MIT License</a> · <a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></p>
+      <div class="pwa-update-entry">
+        <button id="pwa-update-open" type="button" hidden>View update</button>
+        <button id="pwa-update-check" type="button" hidden>Check for updates</button>
+      </div>
     </main>
     <script src="assets/vendor/json-url/json-url-single.js"></script>
     <script src="assets/js/performance-common.js"></script>

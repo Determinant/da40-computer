@@ -34,27 +34,38 @@ namespace DA62 {
     const goAroundAltitudeSteps = [0, 2000, 4000, 6000, 8000, 10000] as const;
     const climbSpeeds = {
         takeoff: {
-            TO: [83, 83, 83, 86, 86, 86],
-            UP: [87, 87, 87, 89, 89, 89],
+            TO: [83, 86],
+            UP: [87, 89],
         },
-        cruise: [93, 93, 93, 96, 96, 96],
-        oei: [87, 87, 87, 89, 89, 89],
+        cruise: [93, 96],
+        oei: [87, 89],
     } as const;
     const takeoffSpeeds = {
         TO: {
-            vr: [76, 76, 76, 78, 78, 78],
-            v50: [83, 83, 83, 86, 86, 86],
+            vr: [76, 78],
+            v50: [83, 86],
         },
         UP: {
-            vr: [80, 80, 80, 80, 80, 80],
-            v50: [87, 87, 87, 89, 89, 89],
+            vr: [80, 80],
+            v50: [87, 89],
         },
     } as const;
     const landingSpeeds = {
-        LDG: [84, 84, 84, 89, 89, 89],
-        TO: [88, 88, 88, 91, 91, 91],
-        UP: [91, 91, 91, 95, 95, 95],
+        LDG: [84, 89],
+        TO: [88, 91],
+        UP: [91, 95],
     } as const;
+
+    // AFM 4A-35/37/38/55, 4B-27, and 3-36 prescribe two operating-speed
+    // bands. Section 5.2 interpolation applies to performance, not these speeds.
+    const operatingSpeed = (
+        speeds: readonly [upTo4407: number, above4407: number],
+        weightPounds: number,
+    ) => Number.isFinite(weightPounds) && minimumFlightMass <= weightPounds &&
+        weightPounds <= weightSteps[weightSteps.length - 1]
+        ? speeds[weightPounds <= 4407 ? 0 : 1]
+        : NaN;
+
     const airspeedCalibration: readonly PerformanceCommon.InterpolationPoint[] = [
         [75, 74], [80, 79], [85, 84], [90, 89], [95, 94],
         [100, 99], [105, 104], [110, 109], [115, 114], [120, 119],
@@ -250,13 +261,9 @@ namespace DA62 {
     ): TakeoffResult => {
         const normalizedWeight = normalizePerformanceWeight(weightPounds);
         const factor = takeoffWindFactor(headwindKnots);
-        const speed = (values: readonly number[]) => PerformanceCommon.interpolatePoints(
-            weightSteps.map((weight, index) => [weight, values[index]] as const),
-            normalizedWeight,
-        );
         return {
-            vrKias: speed(takeoffSpeeds[flap].vr),
-            v50Kias: speed(takeoffSpeeds[flap].v50),
+            vrKias: operatingSpeed(takeoffSpeeds[flap].vr, weightPounds),
+            v50Kias: operatingSpeed(takeoffSpeeds[flap].v50, weightPounds),
             groundRoll: interpolatePerformanceTable(
                 takeoffGrids[flap].groundRoll,
                 takeoffIsaGrids[flap].groundRoll,
@@ -312,13 +319,8 @@ namespace DA62 {
         const configuration = flap === 'LDG' ? 'LDG' : 'ABNORMAL';
         const normalizedWeight = normalizePerformanceWeight(weightPounds);
         const factor = landingWindFactor(headwindKnots);
-        const vrefKias = PerformanceCommon.interpolatePoints(
-            weightSteps.map((weight, index) =>
-                [weight, landingSpeeds[flap][index]] as const),
-            normalizedWeight,
-        );
         return {
-            vrefKias,
+            vrefKias: operatingSpeed(landingSpeeds[flap], weightPounds),
             groundRoll: interpolatePerformanceTable(
                 landingGrids[configuration].groundRoll,
                 landingIsaGrids[configuration].groundRoll,
@@ -343,17 +345,14 @@ namespace DA62 {
     const speedForClimb = (
         mode: Da62ClimbMode,
         flap: Da62TakeoffFlap,
-        normalizedWeightPounds: number,
+        weightPounds: number,
     ) => {
         const speeds = mode === 'takeoff'
             ? climbSpeeds.takeoff[flap]
             : mode === 'goAround'
                 ? landingSpeeds.LDG
                 : climbSpeeds[mode];
-        return PerformanceCommon.interpolatePoints(
-            weightSteps.map((weight, index) => [weight, speeds[index]] as const),
-            normalizedWeightPounds,
-        );
+        return operatingSpeed(speeds, weightPounds);
     };
 
     const selectClimbTables = (mode: Da62ClimbMode, flap: Da62TakeoffFlap) => {
@@ -403,7 +402,7 @@ namespace DA62 {
             pressureAltitudeFeet,
             oatCelsius,
         );
-        const kias = speedForClimb(mode, flap, normalizedWeight);
+        const kias = speedForClimb(mode, flap, weightPounds);
         const kcas = indicatedToCalibratedAirspeed(kias);
         const ktas = PerformanceCommon.calibratedToTrueAirspeed(
             kcas,
@@ -450,6 +449,7 @@ namespace DA62 {
         { key: 'front-left', arm: 90.6 },
         { key: 'front-right', arm: 90.6 },
         { key: 'row-one-left', arm: 128.0 },
+        { key: 'row-one-center', arm: 128.0 },
         { key: 'row-one-right', arm: 128.0 },
         { key: 'row-two-left', arm: 163.4 },
         { key: 'row-two-right', arm: 163.4 },

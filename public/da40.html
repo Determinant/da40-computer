@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="app-build" content="__DA40_BUILD_ID__">
     <title>DA40 Computer</title>
     <meta name="description" content="DA40 weight, performance, navigation, and flight-planning calculator.">
     <link rel="manifest" href="manifest.webmanifest">
@@ -17,7 +18,20 @@
     <link rel="stylesheet" href="assets/calculator.css">
   </head>
   <body>
-    <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" hidden></div>
+    <div class="pwa-notices">
+      <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" hidden></div>
+      <aside id="pwa-update" class="pwa-update" aria-labelledby="pwa-update-title" hidden>
+        <div role="status" aria-live="polite">
+          <strong id="pwa-update-title">Update available</strong>
+          <p>A new version is ready. Save your aircraft inputs before updating; the page will reload.</p>
+        </div>
+        <p id="pwa-update-error" role="alert" hidden></p>
+        <div class="pwa-update-actions">
+          <button id="pwa-update-now" type="button">Update now</button>
+          <button id="pwa-update-later" type="button">Later</button>
+        </div>
+      </aside>
+    </div>
     <div class="container">
       <div class="row title">
         <div>
@@ -559,6 +573,10 @@
         </ul>
       </section>
       <p class="source">Source: DA 40 AFM, Doc. 6.01.01-E, Rev. 10, 18-Sep-2023 · © 2023 Ted Yin &lt;tederminant@gmail.com&gt; · <a href="LICENSE.txt">MIT License</a> · <a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></p>
+      <div class="pwa-update-entry">
+        <button id="pwa-update-open" type="button" hidden>View update</button>
+        <button id="pwa-update-check" type="button" hidden>Check for updates</button>
+      </div>
     </div>
     <script src="assets/vendor/json-url/json-url-single.js"></script>
     <script src="assets/js/performance-common.js"></script>

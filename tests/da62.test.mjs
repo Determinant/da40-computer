@@ -280,13 +280,45 @@ test('climb arrays preserve all DA62 climb modes', () => {
   assert.equal(evaluate("DA62.calculateClimb('oei', 5071, 20000, 10).rateFpm"), -285);
 });
 
-test('climb speed and rate interpolate while gradients use calibrated TAS', () => {
+test('climb rates interpolate while gradients use TAS at the AFM operating speed', () => {
   const result = evaluateJson("DA62.calculateClimb('takeoff', 4518.5, 1000, 5, 'TO')");
-  assertClose(result.kias, 84.5);
-  assert.ok(Number.isFinite(result.rateFpm));
+  assert.equal(result.kias, 86);
+  assert.equal(result.rateFpm, 1146.25);
   assert.equal(evaluate('DA62.indicatedToCalibratedAirspeed(85)'), 84);
-  assert.ok(result.ktas > evaluate('DA62.indicatedToCalibratedAirspeed(84.5)'));
+  assertClose(result.ktas, evaluate('PerformanceCommon.calibratedToTrueAirspeed(85, 1000, 5)'));
   assertClose(result.gradientPercent, result.rateFpm / result.ktas * 0.98);
+});
+
+test('operating speeds follow the inclusive 4407 lb AFM bands in every configuration', () => {
+  const app = evaluate('DA62');
+  const speeds = weight => [
+    app.calculateTakeoff(weight, 0, 15, 0, 'TO').vrKias,
+    app.calculateTakeoff(weight, 0, 15, 0, 'TO').v50Kias,
+    app.calculateTakeoff(weight, 0, 15, 0, 'UP').vrKias,
+    app.calculateTakeoff(weight, 0, 15, 0, 'UP').v50Kias,
+    ...['LDG', 'TO', 'UP'].map(flap => app.calculateLanding(weight, 0, 15, 0, flap).vrefKias),
+    app.calculateClimb('takeoff', weight, 0, 15, 'TO').kias,
+    app.calculateClimb('takeoff', weight, 0, 15, 'UP').kias,
+    ...['cruise', 'oei', 'goAround'].map(mode => app.calculateClimb(mode, weight, 0, 15).kias),
+  ];
+  // AFM 4A-35, 4A-37, 4A-38, 4A-55, 4B-27, and 3-36.
+  for (const weight of [3527, 3968, 4189, 4406.99, 4407]) {
+    assert.deepEqual(speeds(weight), [76, 83, 80, 87, 84, 88, 91, 83, 87, 93, 87, 84]);
+  }
+  for (const weight of [4407.0001, 4408, 4500, 4518.5, 4629.99, 4630, 4850, 5071]) {
+    assert.deepEqual(speeds(weight), [78, 86, 80, 89, 89, 91, 95, 86, 89, 96, 89, 89]);
+  }
+  for (const weight of [0, 3526.99, 5071.01, NaN, Infinity, -Infinity]) {
+    assert.ok(speeds(weight).every(Number.isNaN), `invalid weight ${weight}`);
+  }
+});
+
+test('OEI gradient just above 4407 lb uses the prescribed 89 KIAS', () => {
+  const result = evaluateJson("DA62.calculateClimb('oei', 4408, 0, 14)");
+  assert.equal(result.kias, 89);
+  assertClose(result.rateFpm, 294.9865470852018);
+  assertClose(result.gradientPercent, 3.290792626565394);
+  assert.ok(result.gradientPercent < 3.3);
 });
 
 test('go-around climb and fuel flow reproduce their AFM tables', () => {
@@ -599,7 +631,7 @@ test('mass-and-balance stations and CG envelope match the AFM', () => {
     evaluateJson('DA62.loadingStations.map(station => [station.key, station.arm])'),
     [
       ['front-left', 90.6], ['front-right', 90.6],
-      ['row-one-left', 128], ['row-one-right', 128],
+      ['row-one-left', 128], ['row-one-center', 128], ['row-one-right', 128],
       ['row-two-left', 163.4], ['row-two-right', 163.4],
       ['nose-left', 18.5], ['nose-right', 2],
       ['rear-a', 159.8], ['rear-b', 164.4], ['rear-c', 164.4], ['rear-d', 164.4],
@@ -693,7 +725,26 @@ test('mass-and-balance enforces modification, tank, and baggage limits', () => {
   })}.loadingWithinLimits`), false);
 });
 
-test('DA62 page initializes calculations directly from a file URL', () => {
+test('the middle row-I passenger contributes weight and moment in both seating layouts', () => {
+  for (const sevenSeat of [false, true]) {
+    const baseline = evaluateJson(loadingExpression({ sevenSeat, mzfm2200: true }));
+    const loaded = evaluateJson(loadingExpression({
+      sevenSeat, mzfm2200: true, stationMasses: "'row-one-center': 50,",
+    }));
+    assert.equal(loaded.stationMoments['row-one-center'], 6400);
+    assertClose(loaded.zeroFuelMass - baseline.zeroFuelMass, 50);
+    assertClose(loaded.totalMass - baseline.totalMass, 50);
+    assertClose(loaded.zeroFuelMoment - baseline.zeroFuelMoment, 6400);
+    assertClose(loaded.totalMoment - baseline.totalMoment, 6400);
+    for (const mass of ['-1', 'NaN', 'Infinity']) {
+      assert.equal(evaluate(`${loadingExpression({
+        sevenSeat, stationMasses: `'row-one-center': ${mass},`,
+      })}.valid`), false);
+    }
+  }
+});
+
+const createDa62Page = async (savedState) => {
   const makeElement = (value = '') => {
     const classes = new Set();
     const listeners = new Map();
@@ -731,6 +782,7 @@ test('DA62 page initializes calculations directly from a file URL', () => {
     ['.front-left-mass', makeElement('176.5')],
     ['.front-right-mass', makeElement('176.5')],
     ['.row-one-left-mass', makeElement('154')],
+    ['.row-one-center-mass', makeElement()],
     ['.row-one-right-mass', makeElement('154')],
     ['.row-two-left-mass', makeElement('66')],
     ['.row-two-right-mass', makeElement('66')],
@@ -787,7 +839,7 @@ test('DA62 page initializes calculations directly from a file URL', () => {
     }],
   ]);
   for (const station of [
-    'front-left', 'front-right', 'row-one-left', 'row-one-right',
+    'front-left', 'front-right', 'row-one-left', 'row-one-center', 'row-one-right',
     'row-two-left', 'row-two-right', 'nose-left', 'nose-right',
     'rear-a', 'rear-b', 'rear-c', 'rear-d', 'rear-e', 'rear-f', 'deicing-fluid',
   ]) {
@@ -825,25 +877,40 @@ test('DA62 page initializes calculations directly from a file URL', () => {
     get: () => { throw new Error('file URLs do not support cookies'); },
     set: () => { throw new Error('file URLs do not support cookies'); },
   });
+  const pageUrl = new URL('file:///tmp/da62.html');
+  if (savedState) pageUrl.searchParams.set('s', JSON.stringify(savedState));
+  let savedUrl;
   const pageContext = vm.createContext({
     console: { ...console, error() {} },
     document: pageDocument,
     JsonUrl: () => ({
-      compress: async () => '',
-      decompress: async () => ({}),
+      compress: async state => JSON.stringify(state),
+      decompress: async data => JSON.parse(data),
     }),
     navigator: { clipboard: { writeText: async () => undefined } },
     URL,
     URLSearchParams,
     window: {
-      location: { href: 'file:///tmp/da62.html', search: '' },
-      history: { replaceState() {} },
+      location: { href: pageUrl.href, search: pageUrl.search },
+      history: { replaceState(_state, _title, url) { savedUrl = url; } },
     },
   });
   for (const source of sources) {
     vm.runInContext(source, pageContext);
   }
+  await new Promise(resolve => setImmediate(resolve));
+  return {
+    elements,
+    async saveState() {
+      elements.get('#save').listeners.get('click')();
+      await new Promise(resolve => setImmediate(resolve));
+      return JSON.parse(new URL(savedUrl).searchParams.get('s'));
+    },
+  };
+};
 
+test('DA62 page initializes calculations directly from a file URL', async () => {
+  const { elements } = await createDa62Page();
   assert.equal(elements.get('.takeoff-to-ground').textContent, '1530');
   assert.equal(elements.get('.takeoff-to-speed').textContent, '78 / 86');
   assert.notEqual(elements.get('.landing-ldg-ground').textContent, '');
@@ -878,4 +945,92 @@ test('DA62 page initializes calculations directly from a file URL', () => {
   assert.equal(elements.get('.climb-oei-gradient').classList.contains(
     'below-recommended',
   ), false);
+});
+
+const sevenSeatState = {
+  'empty-mass': '3528', 'empty-moment': '337203',
+  'front-left-mass': '180', 'front-right-mass': '180',
+  'row-one-left-mass': '60', 'row-one-center-mass': '', 'row-one-right-mass': '60',
+  'row-two-left-mass': '60', 'row-two-right-mass': '60',
+  'nose-left-mass': '0', 'nose-right-mass': '0',
+  'rear-a-mass': '0', 'rear-b-mass': '0', 'rear-c-mass': '0',
+  'rear-d-mass': '0', 'rear-e-mass': '0', 'rear-f-mass': '0',
+  'deicing-fluid-mass': '0', 'main-fuel-vol': '50', 'aux-fuel-vol': '0',
+  'mam-62-001': true, 'mam-62-063': false,
+  'oam-62-019': true, 'oam-62-001': false, 'oam-62-002': false,
+};
+
+test('the middle passenger updates displayed CG, clears invalid performance, and survives layout changes', async () => {
+  assert.match(html, /class="row-one-center-mass update"/);
+  const { elements } = await createDa62Page(sevenSeatState);
+  assert.equal(elements.get('.total-mass').textContent, '4478.5');
+  assert.equal(elements.get('.cg-wrapper').classList.contains('ok'), true);
+  const center = elements.get('.row-one-center-mass');
+  center.value = '150';
+  center.listeners.get('input')();
+  assert.equal(elements.get('.row-one-center-moment').textContent, '19200.0');
+  assert.equal(elements.get('.total-mass').textContent, '4628.5');
+  assert.equal(elements.get('.cg').textContent, '99.44>>');
+  assert.equal(elements.get('.cg-wrapper').classList.contains('ok'), false);
+  for (const selector of ['.takeoff-to-ground', '.landing-ldg-ground', '.climb-oei-rate']) {
+    assert.equal(elements.get(selector).textContent, '');
+  }
+  const layout = elements.get('[name="oam-62-019"]');
+  layout.checked = false;
+  layout.listeners.get('input')();
+  assert.equal(center.disabled, false);
+  assert.equal(center.value, '150');
+  assert.equal(elements.get('.row-one-center-moment').textContent, '19200.0');
+  assert.equal(elements.get('.row-two-left-mass').disabled, true);
+  layout.checked = true;
+  center.value = '';
+  center.listeners.get('input')();
+  assert.equal(elements.get('.total-mass').textContent, '4478.5');
+  assert.equal(elements.get('.cg-wrapper').classList.contains('ok'), true);
+  assert.notEqual(elements.get('.takeoff-to-ground').textContent, '');
+});
+
+test('the UI highlights the below-3.3-percent OEI gradient above the speed boundary', async () => {
+  const { elements } = await createDa62Page({
+    ...sevenSeatState,
+    'front-left-mass': '200', 'front-right-mass': '200',
+    'row-one-left-mass': '129.5', 'row-one-right-mass': '0',
+    'row-two-left-mass': '0', 'row-two-right-mass': '0', 'oat': '14',
+  });
+  assert.equal(elements.get('.total-mass').textContent, '4408.0');
+  assert.equal(elements.get('.takeoff-to-speed').textContent, '78 / 86');
+  assert.equal(elements.get('.landing-ldg-speed').textContent, '89');
+  assert.equal(elements.get('.climb-oei-speed').textContent, '89');
+  const gradient = elements.get('.climb-oei-gradient');
+  assert.equal(gradient.textContent, '3.3%');
+  assert.equal(gradient.classList.contains('below-recommended'), true);
+  elements.get('.row-one-left-mass').value = '128.5';
+  elements.get('.row-one-left-mass').listeners.get('input')();
+  assert.equal(elements.get('.total-mass').textContent, '4407.0');
+  assert.equal(elements.get('.climb-oei-speed').textContent, '87');
+  assert.equal(gradient.classList.contains('below-recommended'), false);
+});
+
+test('saved links retain the middle passenger and legacy links preserve existing row totals', async () => {
+  const page = await createDa62Page(sevenSeatState);
+  page.elements.get('.row-one-center-mass').value = '150';
+  page.elements.get('.row-one-center-mass').listeners.get('input')();
+  const saved = await page.saveState();
+  assert.equal(saved['row-one-center-mass'], '150');
+  const restored = await createDa62Page(saved);
+  assert.equal(restored.elements.get('.row-one-center-mass').value, '150');
+  assert.equal(restored.elements.get('.row-one-center-moment').textContent, '19200.0');
+  assert.equal(restored.elements.get('.total-mass').textContent, '4628.5');
+  assert.equal(restored.elements.get('.cg-wrapper').classList.contains('ok'), false);
+
+  const legacy = { ...saved, 'row-one-left-mass': '210' };
+  delete legacy['row-one-center-mass'];
+  const oldPage = await createDa62Page(legacy);
+  assert.equal(oldPage.elements.get('.row-one-center-mass').value, '');
+  assert.equal(oldPage.elements.get('.row-one-left-mass').value, '210');
+  assert.equal(oldPage.elements.get('.row-one-right-mass').value, '60');
+  assert.equal(oldPage.elements.get('.total-mass').textContent, '4628.5');
+  const resaved = await oldPage.saveState();
+  assert.equal(resaved['row-one-center-mass'], '');
+  for (const [key, value] of Object.entries(legacy)) assert.equal(resaved[key], value, key);
 });

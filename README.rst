@@ -23,6 +23,10 @@ lower-temperature rules, and never extrapolates through hatched or
 upper-bound/out-of-range cells. The saved configuration also records the
 weather-radar installation; installed equipment must already be reflected in
 the entered aircraft empty weight and moment.
+Operating speeds use the AFM bands at or below 4,407 lb and above 4,407 lb;
+climb gradients use those speeds. Every occupant has a separate weight field,
+including the middle passenger in row I. Older saved links leave that field
+blank and preserve all existing passenger weights.
 
 Clicking ``Save`` generates a URL containing the current calculator inputs, so
 it can be kept or shared. After editing an existing saved URL, click ``Save``
@@ -72,6 +76,20 @@ or with ``Add to Home Screen`` on iPhone and iPad. The installed app includes
 the calculator, charts, font, icons, and saved-link codec, so those features do
 not need a network connection. Production deployments must use HTTPS; local
 development on ``localhost`` is the browser-supported exception.
+
+Both calculators download updates in the background and show ``Update available``
+once the complete new build is cached. ``Update now`` reloads the current page;
+save aircraft inputs first with ``Save``. Unsaved inputs and tools entries are
+not restored by the update. ``Later`` dismisses the notice for that release;
+``View update`` in the footer brings it back. The footer also offers ``Check for
+updates``. Automatic checks run on return to the app, on reconnect, and every
+five minutes while visible. A prepared update can be applied offline.
+
+The worker verifies every cached file against its build hash before activation
+and before offering an update, so a failed or mixed-version download is not
+offered. Worker activation never forces an open page to reload. Reopening or
+reloading can load the latest installed version automatically. Existing installs
+need one reload to acquire this update-notice interface.
 
 The built ``dist/da40.html`` and ``dist/da62.html`` files can also be opened
 directly from the local ``dist/`` directory. In that mode the calculators still

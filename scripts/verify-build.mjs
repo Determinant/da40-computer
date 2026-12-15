@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { collectRelativeFiles } from "./file-tree.mjs";
@@ -162,6 +163,20 @@ assert.match(
   /const CACHE_NAME = `\$\{CACHE_PREFIX\}static-[a-f0-9]{16}`;/,
   "The generated service worker cache is not content-versioned.",
 );
+const buildId = serviceWorker.match(/static-([a-f0-9]{16})/)[1];
+assert.ok(serviceWorker.includes(`const APP_BUILD = "${buildId}";`));
+for (const page of [html, da62Html]) {
+  assert.ok(page.includes(`<meta name="app-build" content="${buildId}">`),
+    "Each calculator must identify the same build as its worker.");
+  assert.ok(!page.includes("__DA40_"), "Built HTML still contains a build placeholder.");
+}
+const precacheHashes = JSON.parse(serviceWorker.match(/const PRECACHE_HASHES = (\{[\s\S]*?\});/)[1]);
+assert.deepEqual(Object.keys(precacheHashes).sort(), [...precacheUrls].sort());
+for (const relativeUrl of precacheUrls) {
+  const bytes = await readFile(new URL(relativeUrl, outputDirectory));
+  assert.equal(precacheHashes[relativeUrl], createHash("sha256").update(bytes).digest("hex"),
+    `Offline integrity hash must match the deployed bytes: ${relativeUrl}`);
+}
 
 const outputFiles = (await collectRelativeFiles(outputDirectory))
   .filter(relativePath => relativePath !== "sw.js")
@@ -345,7 +360,7 @@ for (const page of pages) {
   );
   assert.doesNotMatch(
     page.html,
-    /<div\b[^>]*class="[^"]*\bupdate\b[^"]*"/,
+    /<div\b[^>]*class="(?:[^"]*\s)?update(?:\s[^"]*)?"/,
     `${page.fileName} must not use generic div elements for editable values.`,
   );
   const textInputs = [...page.html.matchAll(/<input\b[^>]*\btype="text"[^>]*>/g)]
