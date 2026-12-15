@@ -11,16 +11,39 @@ const SCOPE_URL = new URL(self.registration.scope);
 
 // Recheck cached bytes when asked, including after the browser evicts an asset.
 // This also rejects a download spanning two deployments with stable file names.
-const hasCompleteShell = async () => {
+const matchesBuild = async (response, relativeUrl) => {
+  if (!response?.ok) return false;
+  const digest = await crypto.subtle.digest("SHA-256", await response.clone().arrayBuffer());
+  const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return hash === PRECACHE_HASHES[relativeUrl];
+};
+
+const hasCompleteShell = async (repair = false) => {
   const cache = await caches.open(CACHE_NAME);
   const results = await Promise.all(PRECACHE_URLS.map(async relativeUrl => {
-    const response = await cache.match(new URL(relativeUrl, self.registration.scope));
-    if (!response?.ok) return false;
-    const digest = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
-    const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-    return hash === PRECACHE_HASHES[relativeUrl];
+    try {
+      const url = new URL(relativeUrl, self.registration.scope);
+      if (await matchesBuild(await cache.match(url), relativeUrl)) return true;
+      if (!repair) return false;
+      // An unchanged worker does not reinstall after cache eviction. Restore only
+      // missing or corrupt files, and never write bytes from a different build.
+      const response = await fetch(new Request(url, { cache: "reload", signal: AbortSignal.timeout(10000) }));
+      if (!await matchesBuild(response, relativeUrl)) return false;
+      await cache.put(url, response);
+      return true;
+    } catch {
+      return false;
+    }
   }));
   return results.every(Boolean);
+};
+
+let shellRepair;
+const checkShell = (repair) => {
+  if (shellRepair) return shellRepair;
+  if (!repair) return hasCompleteShell();
+  shellRepair = hasCompleteShell(true).finally(() => { shellRepair = undefined; });
+  return shellRepair;
 };
 
 self.addEventListener("install", event => {
@@ -44,7 +67,7 @@ self.addEventListener("install", event => {
 self.addEventListener("message", event => {
   if (event.data?.type === "app-release") {
     event.waitUntil((async () => {
-      const ready = await hasCompleteShell().catch(() => false);
+      const ready = await checkShell(event.data.repair === true).catch(() => false);
       event.ports[0]?.postMessage({ release: ready ? APP_BUILD : null });
     })());
   } else if (event.data?.type === "activate-update") {

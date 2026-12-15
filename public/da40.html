@@ -61,9 +61,14 @@
             </tr>
             <tr class="header">
               <td class="checkbox-options" colspan="2">
-                <label><input type="checkbox" class="update" name="mam-40-227" checked><span>MÄM 40-227</span></label><br>
+                <label><input type="checkbox" class="update" name="mam-40-227" aria-describedby="takeoff-weight-help" checked><span>Higher takeoff weight (MÄM 40-227)</span></label><br>
                 <label><input type="checkbox" class="update" name="longrange-tank"><span>Long-range Tank</span></label><br>
-                <label><input type="checkbox" class="update" name="modified-mlg"><span>Modified MLG (MÄM 40-123/e or OÄM 40-283)</span></label>
+                <label><input type="checkbox" class="update" name="modified-mlg" aria-describedby="landing-gear-help"><span>Modified main gear (MÄM 40-123/e or OÄM 40-283)</span></label>
+                <details class="option-help">
+                  <summary>About these upgrades</summary>
+                  <p id="takeoff-weight-help">MÄM 40-227 raises maximum takeoff weight from 2,535 to 2,646 lb (1,150 to 1,200 kg), with revised forward CG limits and maneuvering speeds. The higher takeoff weight also requires one of the modified main gear versions below.</p>
+                  <p id="landing-gear-help">Select for modified main landing gear: MÄM 40-123/e (18 mm struts) or OÄM 40-283 (tall struts). These allow a 2,535 lb landing limit; original gear allows 2,407 lb. An XLS typically qualifies. Confirm in your aircraft’s AFM §1.1 modification list and §2.7 weight limits.</p>
+                </details>
               </td>
               <td>Moment</td>
             </tr>

@@ -239,7 +239,7 @@ test('DA62 defaults to a representative US seven-seat, TKS, and radar configurat
       `${name} should remain aircraft-specific rather than enabled by default.`,
     );
   }
-  assert.match(html, /Garmin GWX 70 weather radar · OÄM 62-009/);
+  assert.match(html, /Weather radar \(OÄM 62-009\)/);
   assert.match(html, /including weather radar and the dry TKS system/);
 });
 

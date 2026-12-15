@@ -59,6 +59,7 @@ const createHarness = ({
             addedRequests.push(...requests);
           },
           match: async url => cacheFiles.has(String(url)) ? new Response(cacheFiles.get(String(url))) : undefined,
+          put: async (url, response) => cacheFiles.set(String(url), Buffer.from(await response.arrayBuffer())),
         };
       },
       keys: async () => cacheNames,
@@ -77,6 +78,7 @@ const createHarness = ({
       return typeof fetchResponse === "function" ? fetchResponse(request) : fetchResponse;
     },
     Request,
+    AbortSignal,
     URL,
     crypto: webcrypto,
   };
@@ -110,11 +112,11 @@ const dispatchFetch = (listener, request) => {
   return response;
 };
 
-const workerMessage = async (harness, type) => {
+const workerMessage = async (harness, type, options = {}) => {
   let reply;
   let completion;
   harness.listeners.get("message")({
-    data: { type },
+    data: { type, ...options },
     ports: [{ postMessage: value => { reply = value; } }],
     waitUntil: promise => { completion = promise; },
   });
@@ -140,6 +142,44 @@ test("release replies and activation retries require every cached file, even aft
   assert.equal((await workerMessage(harness, "app-release")).release, null);
   await workerMessage(harness, "activate-update");
   assert.equal(harness.skippedWaiting, 1);
+});
+
+test("online readiness checks repair missing and corrupt files before offering a release", async () => {
+  const harness = createHarness({
+    fetchResponse: request => {
+      assert.equal(request.cache, "reload");
+      return new Response(shellFiles.get(request.url));
+    },
+  });
+  const missing = "https://example.test/app/assets/js/da40.js";
+  const corrupt = "https://example.test/app/assets/js/da62.js";
+  harness.cacheFiles.delete(missing);
+  harness.cacheFiles.set(corrupt, Buffer.from("corrupt"));
+  assert.equal((await workerMessage(harness, "app-release")).release, null);
+  assert.equal(harness.fetchCalls, 0, "Offline inspections must not fetch.");
+  const replies = await Promise.all([
+    workerMessage(harness, "app-release", { repair: true }),
+    workerMessage(harness, "app-release", { repair: true }),
+  ]);
+  assert.ok(replies.every(reply => reply.release === buildId));
+  assert.equal(harness.fetchCalls, 2, "Concurrent checks share one repair.");
+  assert.deepEqual(harness.cacheFiles.get(missing), shellFiles.get(missing));
+  assert.deepEqual(harness.cacheFiles.get(corrupt), shellFiles.get(corrupt));
+});
+
+test("failed or mixed-version repairs preserve good files and can be retried", async () => {
+  let networkResult = () => new Response("different deployment");
+  const harness = createHarness({ fetchResponse: request => networkResult(request) });
+  const missing = "https://example.test/app/assets/js/da40.js";
+  harness.cacheFiles.delete(missing);
+  for (const fail of [() => new Response("different deployment"), () => { throw new Error("offline"); }]) {
+    networkResult = fail;
+    assert.equal((await workerMessage(harness, "app-release", { repair: true })).release, null);
+    assert.equal(harness.cacheFiles.has(missing), false);
+    assert.equal(harness.cacheFiles.size, shellFiles.size - 1);
+  }
+  networkResult = request => new Response(shellFiles.get(request.url));
+  assert.equal((await workerMessage(harness, "app-release", { repair: true })).release, buildId);
 });
 
 test("install atomically caches every local file before activating", async () => {
@@ -502,6 +542,68 @@ test("manual checks require an online check and verified release before saying u
   assert.match(client.elements.get("pwa-status").textContent, /Reconnect to check/);
   await client.control(createWorker("invalid"));
   assert.equal(client.elements.get("pwa-update").hidden, true);
+});
+
+test("overlapping inspections of the same controller do not invalidate a manual check", async () => {
+  const worker = createWorker();
+  const client = await createClient({ worker });
+  worker.holdReplies = true;
+  await client.click("pwa-update-check");
+  await client.control(worker);
+  worker.reply();
+  await flushClient();
+  assert.equal(client.elements.get("pwa-status").textContent, "Up to date");
+  assert.equal(client.elements.get("pwa-update-check").disabled, false);
+});
+
+test("a manual check follows a replacement controller instead of reporting a stale failure", async () => {
+  const old = createWorker();
+  const client = await createClient({ worker: old });
+  old.holdReplies = true;
+  await client.click("pwa-update-check");
+  await client.control(createWorker());
+  old.reply();
+  await flushClient();
+  assert.equal(client.elements.get("pwa-status").textContent, "Up to date");
+  assert.equal(client.reloads, 0);
+});
+
+test("the client repairs an incomplete offline cache on an online manual check", async () => {
+  const harness = createHarness({ fetchResponse: request => new Response(shellFiles.get(request.url)) });
+  const missing = "https://example.test/app/assets/js/da40.js";
+  harness.cacheFiles.delete(missing);
+  const pendingMessages = [];
+  const worker = createWorker();
+  worker.postMessage = (message, ports) => harness.listeners.get("message")({
+    data: message, ports,
+    waitUntil: promise => pendingMessages.push(promise),
+  });
+  const client = await createClient({ worker, online: false });
+  await Promise.all(pendingMessages);
+  await flushClient();
+  assert.equal(harness.fetchCalls, 0);
+  assert.equal(client.elements.get("pwa-update").hidden, true);
+  client.navigator.onLine = true;
+  await client.click("pwa-update-check");
+  await Promise.all(pendingMessages);
+  await flushClient();
+  assert.equal(harness.fetchCalls, 1);
+  assert.equal(client.elements.get("pwa-status").textContent, "Up to date");
+  assert.equal(client.reloads, 0);
+});
+
+test("a manual check during first activation reports setup in progress", async () => {
+  const client = await createClient({ worker: null });
+  await client.click("pwa-update-check");
+  assert.equal(client.elements.get("pwa-status").textContent, "Preparing the app for offline use…");
+  const worker = createWorker(buildId, "activating");
+  await client.control(worker);
+  await client.click("pwa-update-check");
+  assert.equal(client.elements.get("pwa-status").textContent, "Preparing the app for offline use…");
+  worker.transition("activated");
+  await flushClient();
+  await client.click("pwa-update-check");
+  assert.equal(client.elements.get("pwa-status").textContent, "Up to date");
 });
 
 test("foreground checks are throttled, coalesced, and pause while hidden", async () => {

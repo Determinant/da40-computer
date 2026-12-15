@@ -15,9 +15,9 @@ let pwaChecking: Promise<void> | undefined;
 let pwaManualCheck = false;
 let pwaLastCheck = -Infinity;
 let pwaOfflineReady = false;
-let pwaInspectionId = 0;
 let pwaFailedInstalls = 0;
 const pwaObservedWorkers = new WeakSet<ServiceWorker>();
+const pwaReleaseRequests = new WeakMap<ServiceWorker, Promise<string | null>>();
 
 const showPwaStatus = (message: string, persistent = false) => {
     if (!pwaStatus) {
@@ -68,7 +68,7 @@ const renderPwaUpdate = () => {
     }
 };
 
-const readPwaRelease = (worker: ServiceWorker): Promise<string | null> => new Promise(resolve => {
+const requestPwaRelease = (worker: ServiceWorker): Promise<string | null> => new Promise(resolve => {
     const channel = new MessageChannel();
     let finished = false;
     const finish = (release: string | null) => {
@@ -86,14 +86,21 @@ const readPwaRelease = (worker: ServiceWorker): Promise<string | null> => new Pr
     };
     channel.port1.onmessageerror = () => finish(null);
     try {
-        worker.postMessage({ type: 'app-release' }, [channel.port2]);
+        worker.postMessage({ type: 'app-release', repair: navigator.onLine }, [channel.port2]);
     } catch {
         finish(null);
     }
 });
 
-const inspectPwaController = async () => {
-    const inspectionId = ++pwaInspectionId;
+const readPwaRelease = (worker: ServiceWorker): Promise<string | null> => {
+    const pending = pwaReleaseRequests.get(worker);
+    if (pending) return pending;
+    const request = requestPwaRelease(worker).finally(() => pwaReleaseRequests.delete(worker));
+    pwaReleaseRequests.set(worker, request);
+    return request;
+};
+
+const inspectPwaController = async (): Promise<string | null> => {
     const worker = navigator.serviceWorker.controller;
     if (!worker || worker.state !== 'activated') {
         pwaAvailableBuild = null;
@@ -102,9 +109,10 @@ const inspectPwaController = async () => {
         return null;
     }
     const release = await readPwaRelease(worker);
-    // A reply from the outgoing worker must never replace the new controller's notice.
-    if (inspectionId !== pwaInspectionId || navigator.serviceWorker.controller !== worker ||
-        worker.state !== 'activated') return null;
+    // Follow a replacement controller; overlapping checks of the same worker share
+    // its reply instead of cancelling the manual check's readiness result.
+    if (navigator.serviceWorker.controller !== worker) return inspectPwaController();
+    if (worker.state !== 'activated') return null;
     const available = release && release !== pwaPageBuild ? release : null;
     if (available !== pwaAvailableBuild && pwaUpdateError) pwaUpdateError.hidden = true;
     pwaAvailableBuild = available;
@@ -167,8 +175,9 @@ const checkPwaUpdates = (force = false, manual = false): Promise<void> | undefin
                 showPwaStatus(!navigator.onLine ? 'Working offline. Reconnect to check for updates.' :
                     pwaFailedInstalls > failuresBeforeCheck ? 'Could not download the update. Try again.' :
                     registration.installing || registration.waiting ? 'Downloading the update…' :
+                    navigator.serviceWorker.controller?.state !== 'activated' ? 'Preparing the app for offline use…' :
                     checkedOnline && release === pwaPageBuild ? 'Up to date' :
-                    'Could not confirm update readiness. Try again.');
+                    'Could not verify offline files. Reconnect and check for updates again.');
             }
         } catch {
             await inspectPwaController();

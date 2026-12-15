@@ -52,12 +52,18 @@
             <tr class="header0"><td colspan="3"><div class="section-heading"><button id="section-weights" class="section-toggle" type="button" aria-expanded="true">Weights</button></div></td></tr>
             <tr class="header">
               <td class="checkbox-options" colspan="2">
-                <label><input type="checkbox" class="update" name="mam-62-001" checked><span>2,300 kg MTOM · MÄM 62-001 (no OÄM 62-018)</span></label><br>
-                <label><input type="checkbox" class="update" name="mam-62-063"><span>2,200 kg MZFM · MÄM 62-063</span></label><br>
-                <label><input type="checkbox" class="update" name="oam-62-019" checked><span>7 seats · OÄM 62-019</span></label><br>
-                <label><input type="checkbox" class="update" name="oam-62-001"><span>Auxiliary tanks · OÄM 62-001</span></label><br>
-                <label><input type="checkbox" class="update" name="oam-62-002" checked><span>TKS de-icing system · OÄM 62-002</span></label><br>
-                <label><input type="checkbox" class="update" name="oam-62-009" checked><span>Garmin GWX 70 weather radar · OÄM 62-009</span></label>
+                <label><input type="checkbox" class="update" name="mam-62-001" aria-describedby="takeoff-weight-help" checked><span>Higher takeoff weight (MÄM 62-001)</span></label><br>
+                <label><input type="checkbox" class="update" name="mam-62-063" aria-describedby="zero-fuel-weight-help"><span>Higher zero-fuel weight (MÄM 62-063)</span></label><br>
+                <label><input type="checkbox" class="update" name="oam-62-019" checked><span>7 seats (OÄM 62-019)</span></label><br>
+                <label><input type="checkbox" class="update" name="oam-62-001"><span>Auxiliary tanks (OÄM 62-001)</span></label><br>
+                <label><input type="checkbox" class="update" name="oam-62-002" checked><span>TKS de-icing (OÄM 62-002)</span></label><br>
+                <label><input type="checkbox" class="update" name="oam-62-009" aria-describedby="weather-radar-help" checked><span>Weather radar (OÄM 62-009)</span></label>
+                <details class="option-help">
+                  <summary>About these upgrades</summary>
+                  <p id="takeoff-weight-help">MÄM 62-001 allows a 2,300 kg maximum takeoff weight. Select only when OÄM 62-018 is not installed.</p>
+                  <p id="zero-fuel-weight-help">MÄM 62-063 allows a 2,200 kg maximum zero-fuel weight.</p>
+                  <p id="weather-radar-help">OÄM 62-009 is the Garmin GWX 70 weather radar installation.</p>
+                </details>
               </td>
               <td>Moment</td>
             </tr>

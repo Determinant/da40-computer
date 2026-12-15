@@ -87,9 +87,11 @@ five minutes while visible. A prepared update can be applied offline.
 
 The worker verifies every cached file against its build hash before activation
 and before offering an update, so a failed or mixed-version download is not
-offered. Worker activation never forces an open page to reload. Reopening or
-reloading can load the latest installed version automatically. Existing installs
-need one reload to acquire this update-notice interface.
+offered. Online readiness checks restore missing or corrupt cached files only
+when the downloaded bytes match that build. Overlapping checks share the
+controller's readiness reply. Worker activation never forces an open page to
+reload. Reopening or reloading can load the latest installed version automatically.
+Existing installs need one reload to acquire this update-notice interface.
 
 The built ``dist/da40.html`` and ``dist/da62.html`` files can also be opened
 directly from the local ``dist/`` directory. In that mode the calculators still

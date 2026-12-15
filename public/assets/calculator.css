@@ -349,6 +349,21 @@ table.main tr.header td.checkbox-options {
   text-align: left;
 }
 
+.option-help {
+  margin-top: 2px;
+  font-size: 0.85em;
+  font-weight: normal;
+  line-height: 1.45;
+}
+
+.option-help summary {
+  cursor: pointer;
+}
+
+.option-help p {
+  margin: 6px 0 2px;
+}
+
 table.main td.gray {
   background-color: var(--soft);
 }
